@@ -15,6 +15,7 @@ dist-ssr
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
+!.vscode/settings.json
 .idea
 .DS_Store
 *.suo
@@ -41,6 +42,13 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .mypy_cache/
+
+# Python backend
+backend/.venv/
+__pycache__/
+*.pyc
+*.db
+.env
 
 # OCR generated outputs
 outputs/
