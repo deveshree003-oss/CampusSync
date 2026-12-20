@@ -28,10 +28,7 @@ class TimetableEntry(BaseModel):
 
     day_of_week: int = Field(ge=0, le=6)
 
-    subject: str = Field(
-        min_length=1,
-        max_length=150
-    )
+    subject: str = Field(min_length=1, max_length=100)
 
     start_time: time
     end_time: time

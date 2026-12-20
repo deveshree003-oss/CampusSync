@@ -47,6 +47,7 @@ def get_focus_plan(db, student_id):
             "exam_date": exam.exam_date.isoformat(),
             "start_time": exam.start_time.isoformat(),
             "end_time": exam.end_time.isoformat(),
+            "subject": exam.subject,
             "days_remaining": (
                 exam.exam_date - today
             ).days

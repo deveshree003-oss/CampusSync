@@ -11,21 +11,67 @@ import {
   ChartNoAxesCombined,
   GraduationCap,
   Settings,
+  BrainCircuit,
 } from "lucide-react";
 
 import { NavLink } from "react-router-dom";
 
 const menuItems = [
-  { name: "Dashboard", path: "/", icon: LayoutDashboard },
-  { name: "SyncScan", path: "/syncscan", icon: ScanLine },
-  { name: "SyncCircles", path: "/synccircles", icon: Users },
-  { name: "SyncSmart", path: "/syncsmart", icon: Zap },
-  { name: "SyncBudget", path: "/syncbudget", icon: Wallet },
-  { name: "SyncPulse", path: "/syncpulse", icon: CalendarClock },
-  { name: "SyncFocus", path: "/syncfocus", icon: BookOpen },
-  { name: "SyncPass", path: "/syncpass", icon: Ticket },
-  { name: "SyncCredits", path: "/synccredits", icon: Coins },
-  { name: "MicroMarkets", path: "/micromarkets", icon: ChartNoAxesCombined },
+  {
+    name: "Dashboard",
+    path: "/",
+    icon: LayoutDashboard,
+  },
+  {
+    name: "SyncScan",
+    path: "/syncscan",
+    icon: ScanLine,
+  },
+  {
+    name: "SyncCircles",
+    path: "/synccircles",
+    icon: Users,
+  },
+  {
+    name: "SyncSmart",
+    path: "/syncsmart",
+    icon: Zap,
+  },
+  {
+    name: "SyncBudget",
+    path: "/syncbudget",
+    icon: Wallet,
+  },
+  {
+    name: "SyncPulse",
+    path: "/syncpulse",
+    icon: CalendarClock,
+  },
+  {
+    name: "SyncPredict",
+    path: "/syncpredict",
+    icon: BrainCircuit,
+  },
+  {
+    name: "SyncFocus",
+    path: "/syncfocus",
+    icon: BookOpen,
+  },
+  {
+    name: "SyncPass",
+    path: "/syncpass",
+    icon: Ticket,
+  },
+  {
+    name: "SyncCredits",
+    path: "/synccredits",
+    icon: Coins,
+  },
+  {
+    name: "MicroMarkets",
+    path: "/micromarkets",
+    icon: ChartNoAxesCombined,
+  },
 ];
 
 function Sidebar() {
@@ -37,8 +83,13 @@ function Sidebar() {
         </div>
 
         <div>
-          <h1 className="text-xl font-bold text-slate-900">CampusSync</h1>
-          <p className="text-xs text-slate-500">Smart Campus Living</p>
+          <h1 className="text-xl font-bold text-slate-900">
+            CampusSync
+          </h1>
+
+          <p className="text-xs text-slate-500">
+            Smart Campus Living
+          </p>
         </div>
       </div>
 

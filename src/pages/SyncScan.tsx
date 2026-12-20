@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
+import { saveTimetable } from "../services/timetableApi";
 import {
   AlertCircle,
   AlertTriangle,
@@ -168,6 +169,10 @@ function SyncScan() {
   const [extractedText, setExtractedText] = useState<string | null>(null);
   const [structuredTimetable, setStructuredTimetable] = useState<StructuredTimetable | null>(null);
   const [confirmed, setConfirmed] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  const DEMO_STUDENT_ID = 6;
   const [ocrProgress, setOcrProgress] = useState(0);
   const [ocrStatus, setOcrStatus] = useState("");
   const [timetableSource, setTimetableSource] = useState<"demo" | "ocr" | "manual">("demo");
@@ -230,6 +235,55 @@ function SyncScan() {
     setDisplayDays([...weekdays]);
     if (inputRef.current) inputRef.current.value = "";
   };
+
+const handleConfirmTimetable = async () => {
+  if (isSaving || isScanning || confirmed) {
+    return;
+  }
+
+  setSaveError(null);
+
+  if (timetableSource === "demo") {
+    setSaveError(
+      "Upload or manually create your timetable before saving."
+    );
+    return;
+  }
+
+  if (timetable.length === 0) {
+    setSaveError("No timetable entries available.");
+    return;
+  }
+
+  const approved = window.confirm(
+    "Save this timetable? This will replace your previously saved weekly schedule."
+  );
+
+  if (!approved) {
+    return;
+  }
+
+  setIsSaving(true);
+
+  try {
+    await saveTimetable(
+      DEMO_STUDENT_ID,
+      timetable
+    );
+
+    setConfirmed(true);
+  } catch (error) {
+    setConfirmed(false);
+
+    setSaveError(
+      error instanceof Error
+        ? error.message
+        : "Failed to save timetable. Please try again."
+    );
+  } finally {
+    setIsSaving(false);
+  }
+};
 
   const handleScan = async () => {
     if (!selectedFile || isScanning) return;
@@ -862,18 +916,39 @@ function SyncScan() {
             </p>
             <button
               type="button"
-              disabled={extractedText === null || timetable.length === 0}
-              onClick={() => setConfirmed(true)}
+              
+              onClick={handleConfirmTimetable}
+              disabled={
+                 isSaving ||
+                 isScanning ||
+                 confirmed ||
+                 timetableSource === "demo" ||
+                 timetable.length === 0
+              }
               className="inline-flex w-fit items-center justify-center gap-2 rounded-lg bg-orange-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:bg-slate-300"
             >
               <Check size={17} />
-              {confirmed ? "Timetable Confirmed" : "Confirm Timetable"}
+              {isSaving
+                ? "Saving Timetable..."
+                : confirmed
+                  ? "Timetable Saved"
+                  : "Confirm & Save Timetable"}
             </button>
           </div>
         </div>
+        {saveError && (
+  <div
+    role="alert"
+    className="mt-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+  >
+    {saveError}
+  </div>
+)}
         {confirmed && (
           <p role="status" className="text-sm font-medium text-emerald-700">
-            Timetable confirmed for this page session. OCR and manually edited cells remain labeled above.
+            Timetable successfully saved to CampusSync.
+            SyncPulse can now use your academic schedule
+            to recommend suitable delivery windows.
           </p>
         )}
       </section>

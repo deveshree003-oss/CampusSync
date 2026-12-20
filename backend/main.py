@@ -9,6 +9,7 @@ from routes.smart import router as smart_router
 from routes.academic import router as academic_router
 from routes.markets import router as markets_router
 from routes.orders import router as orders_router
+from routes.restaurants import router as restaurants_router
 
 # Initialize CampusSync application
 app = FastAPI(
@@ -32,6 +33,8 @@ app.include_router(academic_router)
 app.include_router(markets_router)
 
 app.include_router(orders_router)
+
+app.include_router(restaurants_router)
 
 # Allow communication with React frontend
 app.add_middleware(
