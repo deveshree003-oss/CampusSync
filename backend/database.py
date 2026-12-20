@@ -8,7 +8,7 @@ from sqlalchemy.orm import sessionmaker, DeclarativeBase
 
 # Load environment variables
 BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
+load_dotenv(BASE_DIR / ".env", override=True)
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 

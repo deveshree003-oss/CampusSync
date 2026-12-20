@@ -83,3 +83,16 @@ class CreditRedemptionRequest(BaseModel):
 
 class CircleFinalizationRequest(BaseModel):
     circle_id: int = Field(gt=0)
+
+from decimal import Decimal
+
+
+class BudgetRequest(BaseModel):
+
+    student_id: int = Field(gt=0)
+
+    monthly_limit: Decimal = Field(
+        gt=0,
+        le=100000,
+        decimal_places=2
+    )

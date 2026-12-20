@@ -179,10 +179,10 @@ def compare_options(
                 individual_total - pooled_total
             ),
             "available": True,
-            "redemption_endpoint": "/api/sync-credits/redeem",
-            "pricing_status": "estimated"
+            "pricing_status": "provisional"
         })
 
+    
     # =====================================
     # SYNCPASS + SYNCCREDITS
     # =====================================
@@ -193,45 +193,113 @@ def compare_options(
         wallet["total_available_credits"]
     )
 
+    credit_options = []
+
     if restaurant.accepts_syncpass and balance > 0:
 
-        credits_used = min(balance, subtotal)
+        for option in options:
 
-        cash_payable = money(
-            individual_total - credits_used
-        )
+            total = money(option["total"])
 
-        options.append({
-            "method": "subscription",
-            "food_cost": float(subtotal),
-            "delivery_fee": float(delivery_fee),
-            "total": float(individual_total),
-            "credits_available": float(balance),
-            "credits_used": float(credits_used),
-            "cash_payable": float(cash_payable),
-            "savings": 0,
-            "available": False,
-            "reason": "Credit redemption not implemented",
-            "pricing_status": "preview"
-        })
+            fee = money(option["delivery_fee"])
+
+            eligible_food_cost = money(
+                max(Decimal("0"), total - fee)
+            )
+
+            credits_used = money(
+                min(balance, eligible_food_cost)
+            )
+
+            if credits_used <= 0:
+                continue
+
+            cash_payable = money(
+                total - credits_used
+            )
+
+            credit_option = {
+
+                **option,
+
+                "method": (
+                    "subscription"
+                    if option["method"] == "individual"
+                    else "pooled_subscription"
+                ),
+
+                "base_method": option["method"],
+
+                "credits_available": float(balance),
+
+                "credits_used": float(credits_used),
+
+                "cash_payable": float(cash_payable),
+
+                "available": True,
+
+                "redemption_endpoint":
+                    "/api/sync-credits/redeem",
+
+                "requires_confirmed_order": True,
+
+                "pricing_status": (
+                    "provisional"
+                    if option["method"] == "pooled"
+                    else "estimated"
+                )
+            }
+
+            credit_options.append(credit_option)
+
+    options.extend(credit_options)
 
     available_options = [
         option for option in options
         if option["available"]
     ]
 
+    # Lowest total economic cost.
+
     best_value = min(
         available_options,
         key=lambda option: option["total"]
     )
 
+    # Lowest immediate out-of-pocket payment.
+
+    lowest_cash_payment = min(
+        available_options,
+        key=lambda option: option["cash_payable"]
+    )
+
     return {
+
         "module": "SyncSmart",
+
         "student_id": student_id,
+
         "restaurant_name": restaurant.name,
+
         "item_name": item.name,
+
         "quantity": quantity,
-        "individual_baseline": float(individual_total),
+
+        "individual_baseline": float(
+            individual_total
+        ),
+
+        "wallet_balance": float(balance),
+
         "best_value": best_value,
-        "options": options
+
+        "lowest_cash_payment": lowest_cash_payment,
+
+        "options": options,
+
+        "pricing_note": (
+            "Pooled prices are provisional until "
+            "circle finalization. Credit redemption "
+            "requires a confirmed order."
+        )
     }

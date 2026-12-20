@@ -214,3 +214,92 @@ def analyse_budget(db, student_id, monthly_budget):
             )
         ]
     }
+
+
+# ==========================================
+# PERSISTENT MONTHLY BUDGET SETTINGS
+# ==========================================
+
+def save_student_budget(db, student_id, monthly_limit):
+
+    from models import StudentBudget
+
+    try:
+
+        student = db.scalars(
+            select(Student)
+            .where(Student.id == student_id)
+            .with_for_update()
+        ).first()
+
+        if not student:
+            raise ValueError("Student not found")
+
+        monthly_limit = money(monthly_limit)
+
+        if monthly_limit <= 0:
+            raise ValueError("Budget must be positive")
+
+        today = datetime.now(IST).date()
+
+        budget = db.scalars(
+            select(StudentBudget).where(
+                StudentBudget.student_id == student_id,
+                StudentBudget.month == today.month,
+                StudentBudget.year == today.year
+            )
+        ).first()
+
+        if budget:
+
+            budget.monthly_limit = monthly_limit
+
+        else:
+
+            budget = StudentBudget(
+                student_id=student_id,
+                monthly_limit=monthly_limit,
+                month=today.month,
+                year=today.year
+            )
+
+            db.add(budget)
+
+        db.commit()
+
+        return {
+            "module": "SyncBudget",
+            "student_id": student_id,
+            "monthly_budget": float(monthly_limit),
+            "month": today.month,
+            "year": today.year,
+            "message": "Monthly budget saved successfully"
+        }
+
+    except Exception:
+
+        db.rollback()
+        raise
+
+
+def get_student_budget(db, student_id):
+
+    from models import StudentBudget
+
+    if not db.get(Student, student_id):
+        raise ValueError("Student not found")
+
+    today = datetime.now(IST).date()
+
+    budget = db.scalars(
+        select(StudentBudget).where(
+            StudentBudget.student_id == student_id,
+            StudentBudget.month == today.month,
+            StudentBudget.year == today.year
+        )
+    ).first()
+
+    return (
+        money(budget.monthly_limit)
+        if budget else money(3000)
+    )
