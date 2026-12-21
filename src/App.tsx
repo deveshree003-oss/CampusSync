@@ -16,66 +16,34 @@ import SyncSmart from "./pages/SyncSmart";
 import SyncBudget from "./pages/SyncBudget";
 import SyncPredict from "./pages/SyncPredict";
 import SyncFocus from "./pages/SyncFocus";
+import MicroMarkets from "./pages/MicroMarkets";
 
 function App() {
   return (
     <BrowserRouter>
       <Routes>
         <Route element={<MainLayout />}>
-          <Route
-            path="/"
-            element={<Dashboard />}
-          />
+          <Route path="/" element={<Dashboard />} />
 
-          <Route
-            path="/syncscan"
-            element={<SyncScan />}
-          />
+          <Route path="/syncscan" element={<SyncScan />} />
 
-          <Route
-            path="/synccircles"
-            element={<SyncCircles />}
-          />
+          <Route path="/synccircles" element={<SyncCircles />} />
 
-          <Route
-            path="/syncsmart"
-            element={<SyncSmart />}
-          />
+          <Route path="/syncsmart" element={<SyncSmart />} />
 
-          <Route
-            path="/syncbudget"
-            element={<SyncBudget />}
-          />
+          <Route path="/syncbudget" element={<SyncBudget />} />
 
-          <Route
-            path="/syncpulse"
-            element={<SyncPulse />}
-          />
+          <Route path="/syncpulse" element={<SyncPulse />} />
 
-          <Route
-            path="/syncpredict"
-            element={<SyncPredict />}
-          />
+          <Route path="/syncpredict" element={<SyncPredict />} />
 
-          <Route
-            path="/syncfocus"
-            element={<SyncFocus />}
-          />
+          <Route path="/syncfocus" element={<SyncFocus />} />
 
-          <Route
-            path="/syncpass"
-            element={<SyncPass />}
-          />
+          <Route path="/syncpass" element={<SyncPass />} />
 
-          <Route
-            path="/synccredits"
-            element={<SyncCredits />}
-          />
+          <Route path="/synccredits" element={<SyncCredits />} />
 
-          <Route
-            path="/micromarkets"
-            element={<h1>MicroMarkets</h1>}
-          />
+          <Route path="/micromarkets" element={<MicroMarkets />} />
         </Route>
       </Routes>
     </BrowserRouter>

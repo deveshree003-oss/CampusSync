@@ -134,10 +134,14 @@ def analyse_micro_market(db, campus_id, days=30):
 
         daily_demand[order_date] += 1
 
-        slot = db.get(
-            DeliverySlot,
-            order.delivery_slot_id
+        slot = (
+           db.get(
+              DeliverySlot,
+              order.delivery_slot_id
         )
+           if order.delivery_slot_id is not None
+           else None
+    )
 
         if slot:
 
