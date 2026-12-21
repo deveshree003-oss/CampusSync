@@ -177,3 +177,45 @@ export async function getTimetable(
     `/api/sync-scan/timetable/${studentId}`
   );
 }
+
+
+export interface ExtractionResponse {
+  module: string;
+  engine: string;
+  model: string;
+  format: string;
+  schedule_mode?: string;
+  validation_status: string;
+  extraction_attempts: number;
+  total_entries: number;
+  entries: TimetableEntry[];
+}
+
+export interface TimetableSaveResponse {
+  module: string;
+  student_id: number;
+  message: string;
+  total_entries: number;
+}
+
+export async function extractTimetable(
+  file: File
+): Promise<ExtractionResponse> {
+  return api.upload<ExtractionResponse>(
+    "/api/sync-scan/extract",
+    file
+  );
+}
+
+export async function saveNormalizedTimetable(
+  studentId: number,
+  entries: TimetableEntry[]
+): Promise<TimetableSaveResponse> {
+  return api.post<TimetableSaveResponse>(
+    "/api/sync-scan/timetable",
+    {
+      student_id: studentId,
+      entries,
+    }
+  );
+}

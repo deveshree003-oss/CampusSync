@@ -137,6 +137,20 @@ export const api = {
       method: "DELETE",
     });
   },
+
+  upload<T>(
+    endpoint: string,
+    file: File
+  ): Promise<T> {
+    const formData = new FormData();
+
+    formData.append("file", file);
+
+    return request<T>(endpoint, {
+      method: "POST",
+      body: formData,
+    });
+  },
 };
 
 export default api;
