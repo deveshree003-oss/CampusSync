@@ -1,5 +1,9 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
+import { useCommerce } from "../hooks/useCommerce";
+import { monthlySummary } from "../context/commerceReducer";
+import { createDemoId, DEMO_STUDENT_ID } from "../data/finance";
+import type { ExpenseCategory } from "../types/finance";
 import {
   ArrowDownRight,
   CalendarDays,
@@ -18,20 +22,10 @@ import {
 } from "lucide-react";
 
 type Category = "Meals" | "Snacks" | "Beverages" | "Other expenses";
-type PaymentStatus = "Paid" | "Pending";
 type DialogType = "budget" | "expense" | null;
-
-type Transaction = {
-  id: number;
-  item: string;
-  category: Category;
-  date: Date;
-  amount: number;
-  status: PaymentStatus;
-};
-
-const initialBudget = 3000;
 const categories: Category[] = ["Meals", "Snacks", "Beverages", "Other expenses"];
+const domainCategories: Record<Category, ExpenseCategory> = { Meals: "meals", Snacks: "snacks", Beverages: "beverages", "Other expenses": "other" };
+const displayCategories: Record<ExpenseCategory, Category> = { meals: "Meals", snacks: "Snacks", beverages: "Beverages", other: "Other expenses" };
 
 function isCategory(value: string): value is Category {
   return categories.some((category) => category === value);
@@ -63,30 +57,15 @@ const categoryStyles: Record<
   },
 };
 
-function formatCurrency(amount: number) {
+function formatCurrency(amountPaise: number) {
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(amount);
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  }).format(amountPaise / 100);
 }
 
-function createInitialTransactions(): Transaction[] {
-  const now = new Date();
-  const dateFor = (daysAgo: number) =>
-    new Date(now.getTime() - daysAgo * 24 * 60 * 60 * 1000);
-
-  return [
-    { id: 1, item: "Campus thali", category: "Meals", date: dateFor(0), amount: 320, status: "Paid" },
-    { id: 2, item: "Breakfast combo", category: "Meals", date: dateFor(1), amount: 240, status: "Paid" },
-    { id: 3, item: "Paneer roll", category: "Meals", date: dateFor(3), amount: 200, status: "Pending" },
-    { id: 4, item: "Samosa & chutney", category: "Snacks", date: dateFor(1), amount: 150, status: "Paid" },
-    { id: 5, item: "Fruit bowl", category: "Snacks", date: dateFor(4), amount: 100, status: "Paid" },
-    { id: 6, item: "Cold coffee", category: "Beverages", date: dateFor(2), amount: 90, status: "Paid" },
-    { id: 7, item: "Masala chai", category: "Beverages", date: dateFor(5), amount: 50, status: "Paid" },
-    { id: 8, item: "Reusable cutlery", category: "Other expenses", date: dateFor(6), amount: 100, status: "Paid" },
-  ];
-}
 
 function formatDate(date: Date) {
   return new Intl.DateTimeFormat("en-IN", {
@@ -138,34 +117,19 @@ function OverviewCard({
 
 function SyncBudget() {
   const [currentDate] = useState(() => new Date());
-  const [monthlyBudget, setMonthlyBudget] = useState(initialBudget);
-  const [transactions, setTransactions] = useState<Transaction[]>(
-    createInitialTransactions,
-  );
+  const commerce = useCommerce();
   const [dialog, setDialog] = useState<DialogType>(null);
   const [formError, setFormError] = useState("");
 
-  const spending = transactions.reduce<{
-    total: number;
-    byCategory: Record<Category, number>;
-  }>(
-    (summary, transaction) => {
-      summary.total += transaction.amount;
-      summary.byCategory[transaction.category] += transaction.amount;
-      return summary;
-    },
-    {
-      total: 0,
-      byCategory: {
-        Meals: 0,
-        Snacks: 0,
-        Beverages: 0,
-        "Other expenses": 0,
-      },
-    },
-  );
-  const totalSpent = spending.total;
-  const remainingBalance = monthlyBudget - totalSpent;
+  const summary = monthlySummary(commerce, currentDate);
+  const monthlyBudget = summary.limitPaise;
+  const transactions = summary.expenses.map((expense) => ({
+    id: expense.id, item: expense.description, category: displayCategories[expense.category],
+    date: new Date(expense.occurredAt), amount: expense.amountPaise,
+    status: expense.status === "paid" ? "Paid" : expense.status === "pending" ? "Pending" : "Cancelled",
+  })).sort((a, b) => b.date.getTime() - a.date.getTime());
+  const totalSpent = summary.paidPaise;
+  const remainingBalance = summary.remainingPaise;
   const utilization = monthlyBudget > 0 ? totalSpent / monthlyBudget : 0;
   const utilizationPercent = utilization * 100;
   const progressWidth = Math.min(100, Math.max(0, utilizationPercent));
@@ -194,12 +158,12 @@ function SyncBudget() {
     if (dialog === "budget") {
       const budgetValue = String(formData.get("budget") ?? "").trim();
       const newBudget = Number(budgetValue);
-      if (!budgetValue || !Number.isSafeInteger(newBudget) || newBudget <= 0) {
+      if (!budgetValue || !Number.isSafeInteger(newBudget * 100) || !Number.isSafeInteger(newBudget) || newBudget <= 0) {
         setFormError("Enter a whole-number budget greater than ₹0.");
         return;
       }
 
-      setMonthlyBudget(newBudget);
+      commerce.setBudget({ id: `budget-${summary.periodStart}`, studentId: DEMO_STUDENT_ID, periodStart: summary.periodStart, periodEnd: summary.periodEnd, limitPaise: newBudget * 100, currency: "INR" });
       closeDialog();
       return;
     }
@@ -216,7 +180,7 @@ function SyncBudget() {
       setFormError("Enter an item name and choose a category.");
       return;
     }
-    if (!amountValue || !Number.isSafeInteger(amount) || amount <= 0) {
+    if (!amountValue || !Number.isSafeInteger(amount) || !Number.isSafeInteger(amount * 100) || amount <= 0) {
       setFormError("Enter a whole-number expense amount greater than ₹0.");
       return;
     }
@@ -225,20 +189,7 @@ function SyncBudget() {
       return;
     }
 
-    setTransactions((current) => [
-      {
-        id: current.reduce(
-          (highestId, transaction) => Math.max(highestId, transaction.id),
-          0,
-        ) + 1,
-        item,
-        category: categoryValue,
-        date: new Date(),
-        amount,
-        status: statusValue,
-      },
-      ...current,
-    ]);
+    commerce.addExpense({ id: createDemoId("expense"), studentId: DEMO_STUDENT_ID, description: item, category: domainCategories[categoryValue], occurredAt: new Date().toISOString(), amountPaise: amount * 100, status: statusValue === "Paid" ? "paid" : "pending", currency: "INR", orderId: null });
     closeDialog();
   }
 
@@ -254,14 +205,14 @@ function SyncBudget() {
     {
       title: "Total Spent",
       value: formatCurrency(totalSpent),
-      note: "Across all categories",
+      note: `Paid expenses · ${formatCurrency(summary.pendingPaise)} pending`,
       icon: ArrowDownRight,
       tone: "bg-rose-100 text-rose-600",
     },
     {
       title: "Remaining Balance",
       value: formatCurrency(remainingBalance),
-      note: remainingBalance < 0 ? "Over your monthly budget" : "Available this month",
+      note: remainingBalance < 0 ? "Over budget after paid expenses" : "After paid expenses; excludes pending",
       icon: Wallet,
       tone:
         remainingBalance < 0
@@ -328,7 +279,7 @@ function SyncBudget() {
                 Spending breakdown
               </h2>
               <p className="mt-1 text-sm text-slate-500">
-                See where this month&apos;s food budget is going.
+                See this month&apos;s paid expenses by category.
               </p>
             </div>
             <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
@@ -339,7 +290,7 @@ function SyncBudget() {
           <div className="mt-6 space-y-5">
             {categories.map((category) => {
               const { icon: Icon, color, track } = categoryStyles[category];
-              const amount = spending.byCategory[category];
+              const amount = summary.byCategory[domainCategories[category]];
               const share = totalSpent > 0 ? (amount / totalSpent) * 100 : 0;
 
               return (
@@ -391,7 +342,7 @@ function SyncBudget() {
           <div className="flex items-start justify-between gap-4">
             <div>
               <h2 className="text-lg font-bold text-slate-900">Budget progress</h2>
-              <p className="mt-1 text-sm text-slate-500">{currentMonth}</p>
+              <p className="mt-1 text-sm text-slate-500">{currentMonth} · Paid expenses only</p>
             </div>
             <span
               className={`rounded-full px-3 py-1 text-xs font-semibold ${
@@ -584,7 +535,7 @@ function SyncBudget() {
             Showing {transactions.length} transactions
           </p>
           <p className="text-sm font-semibold text-slate-700">
-            Total: {formatCurrency(totalSpent)}
+            Paid: {formatCurrency(totalSpent)} · Pending: {formatCurrency(summary.pendingPaise)}
           </p>
         </div>
       </section>
@@ -649,7 +600,7 @@ function SyncBudget() {
                       step="1"
                       type="number"
                       name="budget"
-                      defaultValue={monthlyBudget}
+                      defaultValue={monthlyBudget / 100}
                       className="w-full rounded-xl border border-slate-200 py-3 pl-8 pr-3 text-sm text-slate-900 outline-none transition focus:border-orange-400 focus:ring-4 focus:ring-orange-100"
                     />
                   </div>

@@ -1,5 +1,11 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
+import { Link } from "react-router-dom";
+import { useAcademic } from "../hooks/useAcademic";
+import { useCurrentTime } from "../hooks/useCurrentTime";
+import { createDemoId } from "../data/finance";
+import type { TaskPriority } from "../types/academic";
+import { classGaps, classesByWeekday, formatDuration } from "../selectors/academic";
 import {
   AlarmClock,
   ArrowUpRight,
@@ -20,30 +26,10 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-type Priority = "High" | "Medium" | "Low";
-type DeadlineType = "Assignment" | "Test" | "Submission";
+type Priority = TaskPriority;
 type TaskFilter = "All" | "Pending" | "Completed";
 type TimerMode = "Focus" | "Short break";
 
-type StudyTask = {
-  id: number;
-  title: string;
-  subject: string;
-  dueDate: Date;
-  priority: Priority;
-  completed: boolean;
-  deadlineType: DeadlineType;
-  studyHours: number;
-};
-
-type StudySession = {
-  id: string;
-  subject: string;
-  startTime: string;
-  endTime: string;
-  activity: string;
-  status: "Completed" | "In progress" | "Upcoming";
-};
 
 const priorityStyles: Record<Priority, string> = {
   High: "bg-rose-50 text-rose-700 ring-rose-100",
@@ -51,11 +37,6 @@ const priorityStyles: Record<Priority, string> = {
   Low: "bg-slate-100 text-slate-600 ring-slate-200",
 };
 
-const scheduleStatusStyles: Record<StudySession["status"], string> = {
-  Completed: "bg-emerald-50 text-emerald-700",
-  "In progress": "bg-orange-50 text-orange-700",
-  Upcoming: "bg-slate-100 text-slate-600",
-};
 
 const timerDurations: Record<TimerMode, number> = {
   Focus: 25 * 60,
@@ -92,107 +73,7 @@ function formatInputDate(date: Date) {
   return `${year}-${month}-${day}`;
 }
 
-function createInitialTasks(today: Date): StudyTask[] {
-  return [
-    {
-      id: 1,
-      title: "Review cell division notes",
-      subject: "Biology",
-      dueDate: dateInDays(today, 2),
-      priority: "Medium",
-      completed: true,
-      deadlineType: "Assignment",
-      studyHours: 1.5,
-    },
-    {
-      id: 2,
-      title: "Complete problem set 6",
-      subject: "Calculus",
-      dueDate: dateInDays(today, 1),
-      priority: "High",
-      completed: false,
-      deadlineType: "Assignment",
-      studyHours: 2,
-    },
-    {
-      id: 3,
-      title: "Prepare for modern history test",
-      subject: "World History",
-      dueDate: dateInDays(today, 3),
-      priority: "High",
-      completed: false,
-      deadlineType: "Test",
-      studyHours: 1.5,
-    },
-    {
-      id: 4,
-      title: "Finish lab report draft",
-      subject: "Computer Science",
-      dueDate: dateInDays(today, 5),
-      priority: "Medium",
-      completed: false,
-      deadlineType: "Submission",
-      studyHours: 2,
-    },
-    {
-      id: 5,
-      title: "Read chapters 8 and 9",
-      subject: "Chemistry",
-      dueDate: dateInDays(today, 7),
-      priority: "Low",
-      completed: false,
-      deadlineType: "Assignment",
-      studyHours: 1,
-    },
-    {
-      id: 6,
-      title: "Revise literary themes",
-      subject: "English Literature",
-      dueDate: dateInDays(today, 1),
-      priority: "Low",
-      completed: true,
-      deadlineType: "Assignment",
-      studyHours: 1,
-    },
-  ];
-}
 
-function createTodaySchedule(): StudySession[] {
-  return [
-    {
-      id: "session-biology",
-      subject: "Biology",
-      startTime: "8:30 AM",
-      endTime: "9:30 AM",
-      activity: "Review lecture notes",
-      status: "Completed",
-    },
-    {
-      id: "session-calculus",
-      subject: "Calculus",
-      startTime: "10:00 AM",
-      endTime: "11:30 AM",
-      activity: "Problem set practice",
-      status: "In progress",
-    },
-    {
-      id: "session-lunch",
-      subject: "Study break",
-      startTime: "12:00 PM",
-      endTime: "12:30 PM",
-      activity: "Reset and recharge",
-      status: "Upcoming",
-    },
-    {
-      id: "session-history",
-      subject: "World History",
-      startTime: "2:00 PM",
-      endTime: "3:00 PM",
-      activity: "Prepare flashcards",
-      status: "Upcoming",
-    },
-  ];
-}
 
 function OverviewCard({
   title,
@@ -229,17 +110,19 @@ function OverviewCard({
 }
 
 function SyncFocus() {
+  const now = useCurrentTime();
   const [today] = useState(startOfToday);
-  const [tasks, setTasks] = useState<StudyTask[]>(() =>
-    createInitialTasks(today),
-  );
+  const academic = useAcademic();
+  const tasks = academic.tasks.map((task) => ({ ...task, dueDate: new Date(`${task.dueDate}T12:00:00`), completed: task.status === "completed" }));
   const [activeFilter, setActiveFilter] = useState<TaskFilter>("All");
   const [showTaskForm, setShowTaskForm] = useState(false);
   const [formError, setFormError] = useState("");
   const [timerMode, setTimerMode] = useState<TimerMode>("Focus");
   const [timeLeft, setTimeLeft] = useState(timerDurations.Focus);
   const [timerRunning, setTimerRunning] = useState(false);
-  const [schedule] = useState(createTodaySchedule);
+  const [examMode, setExamMode] = useState(false);
+  const classGroups = classesByWeekday(academic.timetable);
+  const gaps = classGaps(academic.timetable);
 
   useEffect(() => {
     if (!timerRunning) return;
@@ -274,18 +157,14 @@ function SyncFocus() {
     day: "numeric",
     month: "long",
     year: "numeric",
-  }).format(new Date());
+  }).format(now);
   const timerMinutes = String(Math.floor(timeLeft / 60)).padStart(2, "0");
   const timerSeconds = String(timeLeft % 60).padStart(2, "0");
   const timerProgress =
     ((timerDurations[timerMode] - timeLeft) / timerDurations[timerMode]) * 100;
 
-  function toggleTask(taskId: number) {
-    setTasks((current) =>
-      current.map((task) =>
-        task.id === taskId ? { ...task, completed: !task.completed } : task,
-      ),
-    );
+  function toggleTask(taskId: string) {
+    academic.toggleTask(taskId);
   }
 
   function handleAddTask(event: FormEvent<HTMLFormElement>) {
@@ -333,23 +212,7 @@ function SyncFocus() {
       return;
     }
 
-    setTasks((current) => [
-      ...current,
-      {
-        id:
-          current.reduce(
-            (highestId, task) => Math.max(highestId, task.id),
-            0,
-          ) + 1,
-        title,
-        subject,
-        dueDate,
-        priority: priorityValue,
-        completed: false,
-        deadlineType: deadlineTypeValue,
-        studyHours: 1,
-      },
-    ]);
+    academic.addTask({ id: createDemoId("task"), title, subject, dueDate: dueDateValue, priority: priorityValue, status: "pending", deadlineType: deadlineTypeValue, studyHours: 1 });
     setFormError("");
     setShowTaskForm(false);
   }
@@ -388,6 +251,8 @@ function SyncFocus() {
         </div>
       </header>
 
+      <section className="rounded-2xl border border-orange-200 bg-orange-50 p-5 sm:p-6"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-sm font-medium text-orange-700">Study at your own pace</p><h2 className="mt-1 text-xl font-bold text-slate-900">Exam Survival Mode</h2><p className="mt-1 text-sm text-slate-600">A simple view of your high-priority pending tasks, alongside your existing timer.</p></div><button type="button" aria-pressed={examMode} onClick={() => setExamMode((active) => !active)} className="rounded-xl bg-orange-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-orange-600">{examMode ? "Exit exam mode" : "Open exam mode"}</button></div>{examMode && <div className="mt-4 rounded-xl bg-white p-4"><p className="text-sm font-semibold text-slate-800">High-priority tasks</p>{tasks.filter((task) => !task.completed && task.priority === "High").length === 0 ? <p className="mt-2 text-sm text-slate-500">No high-priority tasks are pending.</p> : <ul className="mt-2 space-y-2 text-sm text-slate-600">{tasks.filter((task) => !task.completed && task.priority === "High").map((task) => <li key={task.id}>{task.title} · {task.subject} · Due {formatDate(task.dueDate)}</li>)}</ul>}<p className="mt-3 text-xs text-slate-400">Use the task manager and focus timer below when you’re ready.</p></div>}</section>
+
       <section
         aria-label="Study overview"
         className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
@@ -422,54 +287,43 @@ function SyncFocus() {
         />
       </section>
 
-      <section
-        aria-labelledby="study-plan-heading"
-        className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
-      >
+      <section aria-labelledby="study-plan-heading" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
         <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
           <div>
-            <p className="text-sm font-medium text-orange-600">Build a rhythm</p>
-            <h2
-              id="study-plan-heading"
-              className="mt-1 text-xl font-bold text-slate-900"
-            >
-              Today&apos;s Study Plan
-            </h2>
+            <p className="text-sm font-medium text-orange-600">Your weekly schedule</p>
+            <h2 id="study-plan-heading" className="mt-1 text-xl font-bold text-slate-900">Confirmed classes</h2>
+            <p className="mt-1 text-sm text-slate-500">Free time shows only gaps between confirmed classes; no college hours are assumed.</p>
           </div>
-          <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
-            {schedule.length} sessions
-          </span>
+          {academic.timetable && <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">{academic.timetable.entries.length} classes · version {academic.timetable.version}</span>}
         </div>
-        <div className="space-y-3">
-          {schedule.map((session) => (
-            <article
-              key={session.id}
-              className="grid grid-cols-1 gap-3 rounded-xl bg-slate-50 p-4 sm:grid-cols-[minmax(120px,0.8fr)_minmax(0,2fr)_auto] sm:items-center"
-            >
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-700">
-                <Clock3
-                  size={16}
-                  className="shrink-0 text-orange-500"
-                  aria-hidden="true"
-                />
-                <span>
-                  {session.startTime} – {session.endTime}
-                </span>
+        {!academic.timetable ? (
+          <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-5 text-sm text-slate-600">
+            No confirmed timetable yet. Review or enter your classes in SyncScan.
+            <Link to="/syncscan" className="ml-2 font-semibold text-orange-700 underline">Open SyncScan</Link>
+          </div>
+        ) : (
+          <div className="space-y-5">
+            {classGroups.map(({ day, classes }) => (
+              <div key={day}>
+                <h3 className="mb-2 text-sm font-bold text-slate-700">{day}</h3>
+                <div className="space-y-2">
+                  {classes.map((entry) => {
+                    const gap = gaps.find((slot) => slot.day === day && slot.startTime === entry.endTime);
+                    return (
+                      <div key={entry.id}>
+                        <article className="grid grid-cols-1 gap-2 rounded-xl bg-slate-50 p-4 sm:grid-cols-[minmax(140px,0.8fr)_minmax(0,2fr)] sm:items-center">
+                          <p className="flex items-center gap-2 text-sm font-semibold text-slate-700"><Clock3 size={16} className="shrink-0 text-orange-500" aria-hidden="true" />{entry.startTime} – {entry.endTime}</p>
+                          <p className="font-semibold text-slate-900">{entry.subject}</p>
+                        </article>
+                        {gap && <p className="mx-4 my-2 flex items-center gap-2 text-xs font-medium text-emerald-700"><Coffee size={14} aria-hidden="true" /> Free between classes: {gap.startTime} – {gap.endTime} ({formatDuration(gap.durationMinutes)})</p>}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-              <div className="min-w-0">
-                <p className="font-semibold text-slate-900">{session.subject}</p>
-                <p className="mt-0.5 text-sm text-slate-500">
-                  {session.activity}
-                </p>
-              </div>
-              <span
-                className={`w-fit rounded-full px-3 py-1 text-xs font-semibold ${scheduleStatusStyles[session.status]}`}
-              >
-                {session.status}
-              </span>
-            </article>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </section>
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">

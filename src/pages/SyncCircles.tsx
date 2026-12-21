@@ -1,5 +1,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
+import { collectiveSamples } from "../data/prototype";
+import { useCurrentTime } from "../hooks/useCurrentTime";
 import {
   ArrowUpRight,
   BadgePercent,
@@ -276,6 +278,7 @@ function CircleProgress({ circle }: { circle: Circle }) {
 }
 
 function SyncCircles() {
+  const now = useCurrentTime();
   const [circles, setCircles] = useState(createInitialCircles);
   const [modal, setModal] = useState<ModalState>(null);
   const [formError, setFormError] = useState("");
@@ -299,7 +302,7 @@ function SyncCircles() {
     day: "numeric",
     month: "long",
     year: "numeric",
-  }).format(new Date());
+  }).format(now);
 
   function closeModal() {
     setModal(null);
@@ -462,6 +465,11 @@ function SyncCircles() {
           icon={ShoppingBag}
           tone="bg-violet-100 text-violet-700"
         />
+      </section>
+
+      <section aria-labelledby="collective-heading" className="space-y-4">
+        <div><p className="text-sm font-medium text-orange-600">Sample pricing · not live</p><h2 id="collective-heading" className="mt-1 text-xl font-bold text-slate-900">SyncCollective</h2><p className="mt-1 text-sm text-slate-500">Illustrative group pricing and participation thresholds; these snapshots do not change when you join a circle.</p></div>
+        <div className="grid gap-4 md:grid-cols-2">{collectiveSamples.map((item) => { const progress = Math.min(100, Math.round(item.participants / item.threshold * 100)); return <article key={item.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex flex-wrap justify-between gap-3"><div><h3 className="font-bold text-slate-900">{item.product}</h3><p className="mt-1 text-sm text-slate-500">{item.vendor}</p></div><span className="rounded-full bg-orange-50 px-3 py-1 text-xs font-semibold text-orange-700">Sample snapshot</span></div><div className="mt-4 flex gap-6 text-sm"><p className="text-slate-500">Current <strong className="block text-slate-900">{formatCurrency(item.currentPricePaise / 100)}</strong></p><p className="text-slate-500">Potential group price <strong className="block text-emerald-700">{formatCurrency(item.groupPricePaise / 100)}</strong></p></div><div className="mt-4 flex justify-between text-xs text-slate-500"><span>{item.participants} of {item.threshold} participants</span><span>{progress}%</span></div><div role="progressbar" aria-label={`${item.product} sample participation`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress} className="mt-2 h-2 rounded-full bg-slate-100"><div className="h-2 rounded-full bg-orange-500" style={{ width: `${progress}%` }} /></div></article>; })}</div>
       </section>
 
       <section aria-labelledby="active-circles-heading" className="space-y-4">
@@ -786,7 +794,7 @@ function SyncCircles() {
                   <input
                     required
                     type="datetime-local"
-                    min={formatDateTimeInput(new Date(Date.now() + 60_000))}
+                    min={formatDateTimeInput(now)}
                     name="deadline"
                     defaultValue={formatDateTimeInput(dateInDays(1, 18))}
                     className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm font-normal text-slate-900 outline-none focus:border-orange-400 focus:ring-4 focus:ring-orange-100"

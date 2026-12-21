@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import {
   AlertCircle,
@@ -16,17 +16,29 @@ import {
   Upload,
   Users,
   X,
-  type LucideIcon,
 } from "lucide-react";
-import { scanTimetable } from "../services/timetableOcr";
 import {
+  scanTimetable,
+  scanTimetableWithGemini,
+  TimetableScanError,
+  MAX_GEMINI_UPLOAD_BYTES,
+  type OcrTiming,
+} from "../services/timetableOcr";
+import {
+  parseGeminiTimetable,
   parseTimetableGrid,
+  supportedWeekdays,
   weekdays,
   type ReviewableTimetableRow,
   type StructuredTimetable,
   type Weekday,
 } from "../services/timetableParser";
 import type { NormalizedRegion } from "../services/timetableImage";
+import { useAcademic } from "../hooks/useAcademic";
+import { timetableFromRows } from "../context/academicReducer";
+import type { Timetable } from "../types/academic";
+import { classGaps, formatDuration } from "../selectors/academic";
+import { createScanRequestGuard } from "../services/scanRequestGuard";
 
 const supportedExtensions = new Set(["png", "jpg", "jpeg", "pdf"]);
 const supportedMimeTypes = new Set([
@@ -83,35 +95,24 @@ const initialTimetable: ReviewableTimetableRow[] = [
   },
 ];
 
-const insights: {
-  title: string;
-  value: string;
-  description: string;
-  icon: LucideIcon;
-  color: string;
-}[] = [
-  {
-    title: "Total classes",
-    value: "18",
-    description: "Across the sample week",
-    icon: BookOpen,
-    color: "bg-orange-100 text-orange-600",
-  },
-  {
-    title: "Free time slots",
-    value: "12",
-    description: "Gaps in the sample schedule",
-    icon: CalendarDays,
-    color: "bg-emerald-100 text-emerald-700",
-  },
-  {
-    title: "Longest available break",
-    value: "2h 15m",
-    description: "Sample opening between classes",
-    icon: Clock3,
-    color: "bg-sky-100 text-sky-700",
-  },
-];
+interface ScanPerformance {
+  requestId: number;
+  startedAt: number;
+  imagePreparationMs?: number;
+  browserFetchMs?: number;
+  responseJsonMs?: number;
+  browserRequestMs?: number;
+  browserStatus?: number;
+  inputBytes?: number;
+  outputBytes?: number;
+  imageWidth?: number;
+  imageHeight?: number;
+  cropped?: boolean;
+  browserOcrMs?: number;
+  frontendParseMs?: number;
+  renderStartedAt?: number;
+  pendingResult?: StructuredTimetable;
+}
 
 function formatFileSize(size: number) {
   if (size < 1024 * 1024) {
@@ -131,6 +132,30 @@ function createEmptyTimetableRow(): ReviewableTimetableRow {
     Friday: "",
     Saturday: "",
   };
+}
+
+function rowsFromTimetable(timetable: Timetable): ReviewableTimetableRow[] {
+  if (timetable.reviewGrid) {
+    return timetable.reviewGrid.rows.map((row) => ({
+      ...row,
+      confidence: row.confidence ? { ...row.confidence } : undefined,
+      needsReview: row.needsReview ? { ...row.needsReview } : undefined,
+      source: row.source ? { ...row.source } : undefined,
+      kind: row.kind ? { ...row.kind } : undefined,
+      mergedGroup: row.mergedGroup ? { ...row.mergedGroup } : undefined,
+    }));
+  }
+
+  const rows = new Map<string, ReviewableTimetableRow>();
+  for (const entry of timetable.entries) {
+    const time = `${entry.startTime} - ${entry.endTime}`;
+    const row = rows.get(time) ?? { ...createEmptyTimetableRow(), time };
+    row[entry.day] = entry.subject;
+    row.source = { ...row.source, [entry.day]: timetable.source };
+    row.kind = { ...row.kind, [entry.day]: "class" };
+    rows.set(time, row);
+  }
+  return [...rows.values()].sort((a, b) => a.time.localeCompare(b.time));
 }
 
 function isImageFile(file: File) {
@@ -154,6 +179,12 @@ function isSupportedFile(file: File) {
 
 function SyncScan() {
   const inputRef = useRef<HTMLInputElement>(null);
+  const previewRef = useRef<string | null>(null);
+  const scanLockRef = useRef(false);
+  const scanAbortRef = useRef<AbortController | null>(null);
+  const scanPerformanceRef = useRef<ScanPerformance | null>(null);
+  const [requestGuard] = useState(createScanRequestGuard);
+  const academic = useAcademic();
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -164,39 +195,90 @@ function SyncScan() {
   const [imageDimensions, setImageDimensions] = useState<{ width: number; height: number } | null>(null);
   const [periodCount, setPeriodCount] = useState(7);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [canRetryScan, setCanRetryScan] = useState(false);
+  const [confirmationError, setConfirmationError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [extractedText, setExtractedText] = useState<string | null>(null);
   const [structuredTimetable, setStructuredTimetable] = useState<StructuredTimetable | null>(null);
-  const [confirmed, setConfirmed] = useState(false);
+  const [confirmed, setConfirmed] = useState(() => academic.timetable !== null);
   const [ocrProgress, setOcrProgress] = useState(0);
   const [ocrStatus, setOcrStatus] = useState("");
-  const [timetableSource, setTimetableSource] = useState<"demo" | "ocr" | "manual">("demo");
-  const [displayDays, setDisplayDays] = useState<Weekday[]>([...weekdays]);
-  const [timetable, setTimetable] = useState<ReviewableTimetableRow[]>(initialTimetable);
+  const [allowBrowserFallback, setAllowBrowserFallback] = useState(false);
+  const [scanEngine, setScanEngine] = useState<"gemini" | "tesseract" | null>(null);
+  const [timetableSource, setTimetableSource] = useState<"demo" | "ocr" | "manual">(() => academic.timetable?.source ?? "demo");
+  const [displayDays, setDisplayDays] = useState<Weekday[]>(
+    () => academic.timetable?.reviewGrid?.days ?? [...weekdays],
+  );
+  const [timetable, setTimetable] = useState<ReviewableTimetableRow[]>(
+    () => academic.timetable ? rowsFromTimetable(academic.timetable) : initialTimetable,
+  );
 
-  useEffect(() => {
-    if (!selectedFile || (!isImageFile(selectedFile) && !isPdfFile(selectedFile))) {
-      setPreviewUrl(null);
+  useEffect(() => () => {
+    requestGuard.invalidate();
+    scanAbortRef.current?.abort();
+    scanAbortRef.current = null;
+    scanLockRef.current = false;
+  }, [requestGuard]);
+
+  useLayoutEffect(() => {
+    const timing = scanPerformanceRef.current;
+    if (
+      !timing ||
+      timing.pendingResult !== structuredTimetable ||
+      timing.renderStartedAt === undefined
+    ) {
       return;
     }
 
-    const url = URL.createObjectURL(selectedFile);
-    setPreviewUrl(url);
+    console.info("[SyncScan performance]", {
+      outcome: "success",
+      imagePreparationMs: timing.imagePreparationMs,
+      browserFetchMs: timing.browserFetchMs,
+      responseJsonMs: timing.responseJsonMs,
+      browserRequestMs: timing.browserRequestMs,
+      browserStatus: timing.browserStatus,
+      inputBytes: timing.inputBytes,
+      outputBytes: timing.outputBytes,
+      imageWidth: timing.imageWidth,
+      imageHeight: timing.imageHeight,
+      cropped: timing.cropped,
+      browserOcrMs: timing.browserOcrMs,
+      frontendParseMs: timing.frontendParseMs,
+      frontendRenderCommitMs: performance.now() - timing.renderStartedAt,
+      totalEndToEndMs: performance.now() - timing.startedAt,
+    });
+    scanPerformanceRef.current = null;
+  }, [structuredTimetable]);
 
-    return () => URL.revokeObjectURL(url);
-  }, [selectedFile]);
+  const invalidateScan = () => {
+    requestGuard.invalidate();
+    scanAbortRef.current?.abort();
+    if (!scanLockRef.current) setIsScanning(false);
+    setConfirmationError(null);
+  };
+
+  useEffect(() => () => { if (previewRef.current) URL.revokeObjectURL(previewRef.current); }, []);
+
+  const updatePreview = (file: File | null) => {
+    if (previewRef.current) URL.revokeObjectURL(previewRef.current);
+    const url = file ? URL.createObjectURL(file) : null;
+    previewRef.current = url;
+    setPreviewUrl(url);
+  };
 
   const selectFile = (file?: File) => {
     if (!file) return;
+    invalidateScan();
 
     setErrorMessage(null);
+    setCanRetryScan(false);
     setSuccessMessage(null);
     setExtractedText(null);
     setStructuredTimetable(null);
     setConfirmed(false);
-    setIsScanning(false);
     setOcrProgress(0);
     setOcrStatus("");
+    setScanEngine(null);
     setTimetable(initialTimetable.map((row) => ({ ...row })));
     setTimetableSource("demo");
     setCropRegion({ x: 0, y: 0, width: 1, height: 1 });
@@ -204,25 +286,37 @@ function SyncScan() {
     setDisplayDays([...weekdays]);
 
     if (!isSupportedFile(file)) {
+      updatePreview(null);
       setSelectedFile(null);
       if (inputRef.current) inputRef.current.value = "";
       setErrorMessage("That file type is not supported. Choose a PNG, JPG, JPEG, or PDF.");
       return;
     }
+    if (isImageFile(file) && file.size > MAX_GEMINI_UPLOAD_BYTES) {
+      updatePreview(null);
+      setSelectedFile(null);
+      if (inputRef.current) inputRef.current.value = "";
+      setErrorMessage("This image exceeds the 10 MB limit. Choose a smaller PNG or JPEG image.");
+      return;
+    }
 
+    updatePreview(file);
     setSelectedFile(file);
   };
 
   const removeFile = () => {
+    invalidateScan();
+    updatePreview(null);
     setSelectedFile(null);
     setErrorMessage(null);
+    setCanRetryScan(false);
     setSuccessMessage(null);
     setExtractedText(null);
     setStructuredTimetable(null);
     setConfirmed(false);
-    setIsScanning(false);
     setOcrProgress(0);
     setOcrStatus("");
+    setScanEngine(null);
     setTimetable(initialTimetable.map((row) => ({ ...row })));
     setTimetableSource("demo");
     setCropRegion({ x: 0, y: 0, width: 1, height: 1 });
@@ -232,9 +326,20 @@ function SyncScan() {
   };
 
   const handleScan = async () => {
-    if (!selectedFile || isScanning) return;
+    if (!selectedFile || scanLockRef.current) return;
+    scanLockRef.current = true;
+    const controller = new AbortController();
+    scanAbortRef.current = controller;
+    const requestId = requestGuard.start();
+    scanPerformanceRef.current = {
+      requestId,
+      startedAt: performance.now(),
+      imageWidth: imageDimensions?.width,
+      imageHeight: imageDimensions?.height,
+    };
 
     setErrorMessage(null);
+    setCanRetryScan(false);
     setSuccessMessage(null);
     setConfirmed(false);
     setIsScanning(true);
@@ -242,44 +347,168 @@ function SyncScan() {
     setOcrStatus("Preparing OCR");
 
     try {
-      const result = await scanTimetable(selectedFile, ({ progress, status }) => {
+      const updateProgress = ({ progress, status }: { progress: number; status: string }) => {
+        if (!requestGuard.isCurrent(requestId)) return;
         setOcrProgress(progress);
         setOcrStatus(status);
-      }, isImageFile(selectedFile) ? cropRegion : undefined);
-      setExtractedText(result.rawText);
+      };
+      let parsedTimetable: StructuredTimetable;
+      let engine: "gemini" | "tesseract";
 
-      const parsedTimetable = parseTimetableGrid(
-        result.words,
-        result.width,
-        result.height,
-        periodCount,
-      );
+      if (isImageFile(selectedFile)) {
+        try {
+          const result = await scanTimetableWithGemini(
+            selectedFile,
+            updateProgress,
+            cropRegion,
+            controller.signal,
+            (timing: OcrTiming) => {
+              const performanceData = scanPerformanceRef.current;
+              if (!performanceData || performanceData.requestId !== requestId) return;
+              if (timing.stage === "image_preparation") {
+                performanceData.imagePreparationMs = timing.durationMs;
+                performanceData.inputBytes = timing.inputBytes;
+                performanceData.outputBytes = timing.outputBytes;
+                performanceData.cropped = timing.cropped;
+              } else if (timing.stage === "browser_fetch") {
+                performanceData.browserFetchMs = timing.durationMs;
+                performanceData.browserStatus = timing.status;
+              } else if (timing.stage === "response_json") {
+                performanceData.responseJsonMs = timing.durationMs;
+              } else {
+                performanceData.browserRequestMs = timing.durationMs;
+              }
+            },
+          );
+          if (!requestGuard.isCurrent(requestId)) return;
+          const parseStarted = performance.now();
+          parsedTimetable = parseGeminiTimetable(result);
+          const performanceData = scanPerformanceRef.current;
+          if (performanceData?.requestId === requestId) {
+            performanceData.frontendParseMs = performance.now() - parseStarted;
+          }
+          engine = "gemini";
+          setExtractedText([
+            "Gemini structured extraction",
+            ...result.periods.map((period) => `${period.label}: ${period.start_time ?? "UNKNOWN"} - ${period.end_time ?? "UNKNOWN"}`),
+            ...result.entries.map((entry) => `${entry.kind}: ${entry.subject}`),
+          ].join("\n"));
+        } catch (geminiError) {
+          if (
+            !allowBrowserFallback ||
+            (geminiError instanceof TimetableScanError &&
+              (geminiError.code === "cancelled" || geminiError.code === "invalid_file"))
+          ) {
+            throw geminiError;
+          }
+          updateProgress({ progress: 5, status: "Gemini unavailable; using browser OCR fallback" });
+          const browserOcrStarted = performance.now();
+          const fallback = await scanTimetable(selectedFile, updateProgress, cropRegion);
+          const performanceData = scanPerformanceRef.current;
+          if (performanceData?.requestId === requestId) {
+            performanceData.browserOcrMs = performance.now() - browserOcrStarted;
+          }
+          if (!requestGuard.isCurrent(requestId)) return;
+          const parseStarted = performance.now();
+          parsedTimetable = parseTimetableGrid(
+            fallback.words,
+            fallback.width,
+            fallback.height,
+            periodCount,
+          );
+          if (performanceData?.requestId === requestId) {
+            performanceData.frontendParseMs = performance.now() - parseStarted;
+          }
+          engine = "tesseract";
+          setExtractedText(fallback.rawText);
+        }
+      } else {
+        const browserOcrStarted = performance.now();
+        const result = await scanTimetable(selectedFile, updateProgress);
+        const performanceData = scanPerformanceRef.current;
+        if (performanceData?.requestId === requestId) {
+          performanceData.browserOcrMs = performance.now() - browserOcrStarted;
+        }
+        const parseStarted = performance.now();
+        parsedTimetable = parseTimetableGrid(
+          result.words,
+          result.width,
+          result.height,
+          periodCount,
+        );
+        if (performanceData?.requestId === requestId) {
+          performanceData.frontendParseMs = performance.now() - parseStarted;
+        }
+        engine = "tesseract";
+        setExtractedText(result.rawText);
+      }
+
+      if (!requestGuard.isCurrent(requestId)) return;
+      const performanceData = scanPerformanceRef.current;
+      if (performanceData?.requestId === requestId) {
+        performanceData.pendingResult = parsedTimetable;
+        performanceData.renderStartedAt = performance.now();
+      }
       setStructuredTimetable(parsedTimetable);
-      const recognizedEntries = parsedTimetable.entries.filter((entry) => entry.subject);
+      setScanEngine(engine);
+      const recognizedEntries = parsedTimetable.entries.filter((entry) => entry.subject && entry.kind !== "unknown");
       if (recognizedEntries.length > 0) {
         setTimetable(parsedTimetable.rows);
         setTimetableSource("ocr");
-        setDisplayDays([...weekdays]);
+        setDisplayDays(parsedTimetable.days);
         setSuccessMessage(
-          `Text extracted from ${selectedFile.name}. ${recognizedEntries.length} cells contain recognized text; ${parsedTimetable.entries.filter((entry) => entry.needsReview).length} need review.`,
+          `${engine === "gemini" ? "Gemini" : "Browser OCR"} extracted ${recognizedEntries.length} timetable cells from ${selectedFile.name}; ${parsedTimetable.entries.filter((entry) => entry.needsReview).length} need review.`,
         );
       } else {
         setTimetable([]);
         setTimetableSource("manual");
         setSuccessMessage(
-          `Text extracted from ${selectedFile.name}, but no timetable cells could be confidently located. Use the raw text and add rows manually.`,
+          `Text was extracted from ${selectedFile.name}, but no timetable cells could be confidently located. Use the extraction details and add rows manually.`,
         );
       }
     } catch (error) {
+      if (!requestGuard.isCurrent(requestId)) return;
+      const performanceData = scanPerformanceRef.current;
+      if (performanceData?.requestId === requestId) {
+        console.info("[SyncScan performance]", {
+          outcome: "failed",
+          errorCode: error instanceof TimetableScanError ? error.code : "processing_error",
+          httpStatus: error instanceof TimetableScanError ? error.status : null,
+          imagePreparationMs: performanceData.imagePreparationMs,
+          browserFetchMs: performanceData.browserFetchMs,
+          responseJsonMs: performanceData.responseJsonMs,
+          browserRequestMs: performanceData.browserRequestMs,
+          browserStatus: performanceData.browserStatus,
+          inputBytes: performanceData.inputBytes,
+          outputBytes: performanceData.outputBytes,
+          imageWidth: performanceData.imageWidth,
+          imageHeight: performanceData.imageHeight,
+          cropped: performanceData.cropped,
+          browserOcrMs: performanceData.browserOcrMs,
+          frontendParseMs: performanceData.frontendParseMs,
+          totalEndToEndMs: performance.now() - performanceData.startedAt,
+        });
+        scanPerformanceRef.current = null;
+      }
       setErrorMessage(
         error instanceof Error ? error.message : "The timetable could not be scanned.",
       );
+      setCanRetryScan(
+        !(error instanceof TimetableScanError) ||
+        (error.code !== "invalid_file" && error.code !== "cancelled"),
+      );
     } finally {
-      setIsScanning(false);
+      if (scanAbortRef.current === controller) {
+        scanAbortRef.current = null;
+        scanLockRef.current = false;
+        setIsScanning(false);
+      }
     }
   };
 
   const updateEntry = (rowIndex: number, day: Weekday, value: string) => {
+    invalidateScan();
+    setTimetableSource((current) => current === "demo" ? "manual" : current);
     setConfirmed(false);
     setTimetable((current) =>
       current.map((row, index) =>
@@ -289,6 +518,8 @@ function SyncScan() {
               [day]: value,
               needsReview: { ...row.needsReview, [day]: !value.trim() },
               source: { ...row.source, [day]: "manual" },
+               kind: { ...row.kind, [day]: "manual" },
+               mergedGroup: { ...row.mergedGroup, [day]: undefined },
             }
           : row,
       ),
@@ -296,6 +527,8 @@ function SyncScan() {
   };
 
   const updateTime = (rowIndex: number, value: string) => {
+    invalidateScan();
+    setTimetableSource((current) => current === "demo" ? "manual" : current);
     setConfirmed(false);
     setTimetable((current) =>
       current.map((row, index) =>
@@ -305,19 +538,31 @@ function SyncScan() {
   };
 
   const addTimeSlot = () => {
+    invalidateScan();
     setConfirmed(false);
     setTimetable((current) => [...current, createEmptyTimetableRow()]);
     setTimetableSource((current) => (current === "demo" ? "manual" : current));
   };
 
+  const startBlankTimetable = () => {
+    invalidateScan();
+    setConfirmed(false);
+    setTimetable([createEmptyTimetableRow()]);
+    setDisplayDays([...weekdays]);
+    setTimetableSource("manual");
+    setStructuredTimetable(null);
+  };
+
   const changeDay = (dayIndex: number, nextDay: Weekday) => {
     const currentDay = displayDays[dayIndex];
     if (currentDay === nextDay) return;
+    invalidateScan();
+    setTimetableSource((current) => current === "demo" ? "manual" : current);
     const otherIndex = displayDays.indexOf(nextDay);
 
     setTimetable((current) =>
       current.map((row) => {
-        const updated = { ...row };
+        const updated = { ...row, confidence: { ...row.confidence }, needsReview: { ...row.needsReview }, source: { ...row.source }, kind: { ...row.kind }, mergedGroup: { ...row.mergedGroup } };
         [updated[currentDay], updated[nextDay]] = [updated[nextDay], updated[currentDay]];
         [updated.confidence![currentDay], updated.confidence![nextDay]] = [
           updated.confidence?.[nextDay],
@@ -330,6 +575,14 @@ function SyncScan() {
         [updated.source![currentDay], updated.source![nextDay]] = [
           updated.source?.[nextDay],
           updated.source?.[currentDay],
+        ];
+        [updated.kind![currentDay], updated.kind![nextDay]] = [
+          updated.kind?.[nextDay],
+          updated.kind?.[currentDay],
+        ];
+        [updated.mergedGroup![currentDay], updated.mergedGroup![nextDay]] = [
+          updated.mergedGroup?.[nextDay],
+          updated.mergedGroup?.[currentDay],
         ];
         return updated;
       }),
@@ -353,6 +606,7 @@ function SyncScan() {
 
   const startRegionSelection = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!isSelectingRegion) return;
+    invalidateScan();
     event.currentTarget.setPointerCapture(event.pointerId);
     const point = selectionPoint(event);
     setSelectionStart(point);
@@ -376,6 +630,34 @@ function SyncScan() {
     setIsSelectingRegion(false);
     setSelectionStart(null);
   };
+
+  const confirmTimetable = () => {
+    invalidateScan();
+    if (timetableSource === "demo") {
+      setConfirmationError("Edit the example or add your timetable before confirming.");
+      return;
+    }
+    const result = timetableFromRows(timetable, displayDays);
+    if (result.error) {
+      setConfirmationError(result.error);
+      setConfirmed(false);
+      return;
+    }
+    academic.confirmTimetable(result.entries, timetableSource, {
+      days: [...displayDays],
+      rows: timetable,
+    });
+    setConfirmationError(null);
+    setConfirmed(true);
+  };
+
+  const gaps = classGaps(academic.timetable);
+  const longestGap = gaps.reduce((longest, gap) => Math.max(longest, gap.durationMinutes), 0);
+  const insights = academic.timetable ? [
+    { title: "Total classes", value: String(academic.timetable.entries.length), description: "Across your confirmed week", icon: BookOpen, color: "bg-orange-100 text-orange-600" },
+    { title: "Free time slots", value: String(gaps.length), description: "Gaps between confirmed classes", icon: CalendarDays, color: "bg-emerald-100 text-emerald-700" },
+    { title: "Longest available break", value: longestGap ? formatDuration(longestGap) : "—", description: "Between confirmed classes only", icon: Clock3, color: "bg-sky-100 text-sky-700" },
+  ] : [];
 
   return (
     <div className="mx-auto w-full max-w-7xl space-y-8 pb-10">
@@ -403,7 +685,7 @@ function SyncScan() {
               Upload Your Timetable
             </h2>
             <p className="mt-1 text-sm text-slate-500">
-              Add a clear image or PDF to get started. Your file stays in this browser.
+              Add a clear image or PDF to get started. Images are sent to the configured timetable service; PDFs stay in your browser.
             </p>
           </div>
 
@@ -519,6 +801,7 @@ function SyncScan() {
                         <button
                           type="button"
                           onClick={() => {
+                            invalidateScan();
                             setCropRegion({ x: 0, y: 0, width: 1, height: 1 });
                             setIsSelectingRegion(false);
                           }}
@@ -561,7 +844,7 @@ function SyncScan() {
                   Browse Files
                 </button>
                 <p className="mt-4 max-w-md text-xs leading-5 text-slate-500">
-                  No timetable uploaded yet. Choose a file to begin. The schedule and insights below are demonstration data, not extracted results.
+                  {academic.timetable ? "Your confirmed timetable remains available in SyncFocus until you confirm a new draft." : "No timetable uploaded yet. Choose a file to begin. The schedule below is an example, not extracted results."}
                 </p>
               </div>
             )}
@@ -587,19 +870,33 @@ function SyncScan() {
               )}
             </button>
             <p className="text-xs text-slate-500">
-              Text is extracted in your browser. Review the OCR text before relying on parsed entries.
+              {selectedFile && isImageFile(selectedFile)
+                ? "Image scans are sent to Gemini for structured extraction. PDFs stay in your browser. Review every extracted entry before confirming."
+                : "PDF text is extracted in your browser. Review the OCR text before relying on parsed entries."}
             </p>
           </div>
+          {selectedFile && isImageFile(selectedFile) && (
+            <label className="mt-3 flex items-start gap-2 text-xs text-slate-600">
+              <input
+                type="checkbox"
+                checked={allowBrowserFallback}
+                onChange={(event) => setAllowBrowserFallback(event.target.checked)}
+                className="mt-0.5"
+              />
+              If Gemini is unavailable, retry this image with browser-only Tesseract OCR instead.
+            </label>
+          )}
           <label className="mt-4 flex w-fit items-center gap-2 text-xs font-medium text-slate-600">
-            Period columns in the grid
+            Browser OCR period columns
             <input
               type="number"
               min={1}
               max={12}
               value={periodCount}
-              onChange={(event) =>
-                setPeriodCount(Math.max(1, Math.min(12, Number(event.target.value) || 1)))
-              }
+              onChange={(event) => {
+                invalidateScan();
+                setPeriodCount(Math.max(1, Math.min(12, Number(event.target.value) || 1)));
+              }}
               className="w-16 rounded-md border border-slate-300 px-2 py-1.5 text-sm text-slate-800 outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
             />
           </label>
@@ -660,7 +957,7 @@ function SyncScan() {
                 <AlertCircle size={18} className="mt-0.5 shrink-0 text-amber-600" />
                 <p>{errorMessage}</p>
               </div>
-              {selectedFile && (
+              {selectedFile && canRetryScan && (
                 <button
                   type="button"
                   onClick={handleScan}
@@ -703,9 +1000,13 @@ function SyncScan() {
         <details className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
           <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 px-5 py-4">
             <span>
-              <span className="block font-semibold text-slate-900">Raw OCR Text</span>
+              <span className="block font-semibold text-slate-900">
+                {scanEngine === "gemini" ? "Gemini extraction details" : "Raw browser OCR text"}
+              </span>
               <span className="mt-1 block text-xs text-slate-500">
-                Actual extracted text; grid parsing is a separate best-effort step.
+                {scanEngine === "gemini"
+                  ? "Structured results are editable and still require review."
+                  : "Actual extracted text; grid parsing is a separate best-effort step."}
               </span>
             </span>
             <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800">
@@ -730,9 +1031,17 @@ function SyncScan() {
                 : "Review and edit the time slots and class entries. OCR parsing may need corrections."}
             </p>
             {structuredTimetable && (
-              <p className="mt-2 text-xs text-slate-500">
-                Grid mapping: {structuredTimetable.days.length} day rows · {structuredTimetable.periods.filter((period) => !period.needsReview).length} of {structuredTimetable.periods.length} period headers read with usable time ranges.
-              </p>
+              <div className="mt-2 space-y-1 text-xs text-slate-500">
+                <p>
+                  Grid mapping: {structuredTimetable.days.length} weekday columns · {structuredTimetable.periods.filter((period) => !period.needsReview).length} of {structuredTimetable.periods.length} period headers have usable time ranges.
+                </p>
+                {structuredTimetable.mergedEntries.length > 0 && (
+                  <p>{structuredTimetable.mergedEntries.length} merged class or break region{structuredTimetable.mergedEntries.length === 1 ? "" : "s"} preserved for confirmation.</p>
+                )}
+                {structuredTimetable.unmappedWeekdayLabels?.length ? (
+                  <p className="text-amber-700">Review unrecognized day labels: {structuredTimetable.unmappedWeekdayLabels.join(", ")}.</p>
+                ) : null}
+              </div>
             )}
           </div>
           <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-600">
@@ -774,7 +1083,7 @@ function SyncScan() {
                         aria-label={`Correct day for column ${dayIndex + 1}`}
                         className="max-w-28 bg-transparent text-xs font-semibold uppercase text-slate-600 outline-none"
                       >
-                        {weekdays.map((option) => (
+                        {supportedWeekdays.map((option) => (
                           <option key={option} value={option}>{option}</option>
                         ))}
                       </select>
@@ -804,14 +1113,22 @@ function SyncScan() {
                             }
                             aria-label={`${day}, ${row.time}`}
                             placeholder="Free"
-                            title={row.source?.[day] === "manual"
+                            title={row.kind?.[day] === "unknown"
+                              ? "Unreadable timetable cell. It is not treated as free time."
+                              : row.kind?.[day] === "break"
+                                ? "Recognized break period; it will not be added as a class."
+                                : row.source?.[day] === "manual"
                               ? "Manually corrected"
                               : row.needsReview?.[day]
                                 ? `Needs review · ${Math.round((row.confidence?.[day] ?? 0) * 100)}% OCR confidence`
                                 : "OCR text"}
                             className={`w-full min-w-0 rounded-md border px-2 py-2 text-sm outline-none transition placeholder:text-emerald-600/70 focus:border-orange-300 focus:bg-white focus:ring-2 focus:ring-orange-100 ${
-                              row.needsReview?.[day]
-                                ? "border-amber-300 bg-amber-50 text-slate-800"
+                              row.kind?.[day] === "unknown"
+                                ? "border-rose-300 bg-rose-50 text-slate-800"
+                                : row.kind?.[day] === "break"
+                                  ? "border-sky-200 bg-sky-50 text-sky-800"
+                                  : row.needsReview?.[day]
+                                    ? "border-amber-300 bg-amber-50 text-slate-800"
                                 : row[day]
                                   ? "border-transparent bg-slate-50 text-slate-700"
                                   : "border-transparent bg-emerald-50/70 text-emerald-700"
@@ -825,6 +1142,9 @@ function SyncScan() {
                               <AlertTriangle size={15} />
                             </span>
                           )}
+                          {row.mergedGroup?.[day] && (
+                            <span title="Part of one merged timetable region" className="shrink-0 text-sky-600">↔</span>
+                          )}
                         </div>
                       </td>
                     ))}
@@ -832,8 +1152,8 @@ function SyncScan() {
                 ))}
                 {timetable.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="px-4 py-8 text-center text-sm text-slate-500">
-                      No time slots could be confidently parsed. Add rows and use the raw OCR text above to fill them in.
+                    <td colSpan={displayDays.length + 1} className="px-4 py-8 text-center text-sm text-slate-500">
+                      No time slots could be confidently parsed. Add rows and use the extraction details above to fill them in.
                     </td>
                   </tr>
                 )}
@@ -845,16 +1165,15 @@ function SyncScan() {
               <Users size={15} className="shrink-0 text-slate-400" />
               {timetableSource === "demo"
                 ? "Example schedule only; it is not based on the uploaded file."
-                : "Edits are kept in this page session and are not saved to a server."}
+                : "Edits are saved in this browser when you confirm the timetable."}
             </p>
-            <button
-              type="button"
-              onClick={addTimeSlot}
-              className="inline-flex w-fit items-center gap-1.5 rounded-md px-2 py-1.5 text-sm font-semibold text-orange-700 hover:bg-orange-50"
-            >
-              <Plus size={16} />
-              Add time slot
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={startBlankTimetable} className="rounded-md px-2 py-1.5 text-sm font-semibold text-slate-600 hover:bg-slate-100">Start blank draft</button>
+              <button type="button" onClick={addTimeSlot} className="inline-flex w-fit items-center gap-1.5 rounded-md px-2 py-1.5 text-sm font-semibold text-orange-700 hover:bg-orange-50">
+                <Plus size={16} />
+                Add time slot
+              </button>
+            </div>
           </div>
           <div className="flex flex-col gap-3 border-t border-slate-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-xs text-slate-500">
@@ -862,18 +1181,20 @@ function SyncScan() {
             </p>
             <button
               type="button"
-              disabled={extractedText === null || timetable.length === 0}
-              onClick={() => setConfirmed(true)}
+              disabled={timetable.length === 0}
+              onClick={confirmTimetable}
               className="inline-flex w-fit items-center justify-center gap-2 rounded-lg bg-orange-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:bg-slate-300"
             >
               <Check size={17} />
               {confirmed ? "Timetable Confirmed" : "Confirm Timetable"}
             </button>
           </div>
+          {confirmationError && <p role="alert" className="border-t border-slate-100 px-4 py-3 text-sm text-rose-700">{confirmationError}</p>}
+          {academic.persistenceError && <p role="alert" className="border-t border-slate-100 px-4 py-3 text-sm text-rose-700">{academic.persistenceError}</p>}
         </div>
         {confirmed && (
           <p role="status" className="text-sm font-medium text-emerald-700">
-            Timetable confirmed for this page session. OCR and manually edited cells remain labeled above.
+            Timetable confirmed and available across academic pages for this session.
           </p>
         )}
       </section>
@@ -887,10 +1208,11 @@ function SyncScan() {
             </p>
           </div>
           <span className="w-fit rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-600">
-            Demo insights
+            {academic.timetable ? "Confirmed timetable" : "Not available yet"}
           </span>
         </div>
 
+        {!academic.timetable && <p className="rounded-xl border border-dashed border-slate-300 bg-white p-5 text-sm text-slate-500">Confirm a timetable to see gaps between your classes.</p>}
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {insights.map((insight) => {
             const Icon = insight.icon;

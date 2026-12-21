@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { useRewards } from "../hooks/useRewards";
+import { rewardTotals } from "../context/rewardsReducer";
 import {
   ArrowUpRight,
   BadgeCheck,
@@ -20,7 +22,6 @@ import {
 
 type PlanId = "basic" | "plus" | "premium";
 type OfferCategory = "Meals" | "Group orders" | "Delivery" | "Combos";
-type ActivityType = "credit" | "saving";
 
 type MembershipPlan = {
   id: PlanId;
@@ -40,13 +41,6 @@ type CampusOffer = {
   icon: LucideIcon;
 };
 
-type PassActivity = {
-  id: number;
-  description: string;
-  date: Date;
-  type: ActivityType;
-  amount: number;
-};
 
 const plans: MembershipPlan[] = [
   {
@@ -105,8 +99,8 @@ const qrPattern = [
   "1110011101011",
 ];
 
-function dateInDays(days: number) {
-  const date = new Date();
+function dateInDays(start: Date, days: number) {
+  const date = new Date(start);
   date.setDate(date.getDate() + days);
   return date;
 }
@@ -127,7 +121,7 @@ function formatDate(date: Date) {
   }).format(date);
 }
 
-function createOffers(): CampusOffer[] {
+function createOffers(start: Date): CampusOffer[] {
   return [
     {
       id: 1,
@@ -135,7 +129,7 @@ function createOffers(): CampusOffer[] {
       description:
         "Enjoy a discount on daily thalis and meal bowls at Campus Cafe.",
       category: "Meals",
-      expiryDate: dateInDays(9),
+      expiryDate: dateInDays(start, 9),
       icon: IndianRupee,
     },
     {
@@ -144,7 +138,7 @@ function createOffers(): CampusOffer[] {
       description:
         "Unlock a bigger discount when you order with three or more students.",
       category: "Group orders",
-      expiryDate: dateInDays(14),
+      expiryDate: dateInDays(start, 14),
       icon: Users,
     },
     {
@@ -153,7 +147,7 @@ function createOffers(): CampusOffer[] {
       description:
         "Get your campus meal delivered free on orders over ₹299.",
       category: "Delivery",
-      expiryDate: dateInDays(6),
+      expiryDate: dateInDays(start, 6),
       icon: Gift,
     },
     {
@@ -162,37 +156,12 @@ function createOffers(): CampusOffer[] {
       description:
         "Pair a fresh wrap with a drink for a special student price.",
       category: "Combos",
-      expiryDate: dateInDays(18),
+      expiryDate: dateInDays(start, 18),
       icon: BadgePercent,
     },
   ];
 }
 
-function createPassActivity(): PassActivity[] {
-  return [
-    {
-      id: 1,
-      description: "Saved on a Campus Cafe lunch",
-      date: dateInDays(-1),
-      type: "saving",
-      amount: 45,
-    },
-    {
-      id: 2,
-      description: "Used food credits at Grounds Coffee",
-      date: dateInDays(-2),
-      type: "credit",
-      amount: 80,
-    },
-    {
-      id: 3,
-      description: "Group order discount applied",
-      date: dateInDays(-4),
-      type: "saving",
-      amount: 120,
-    },
-  ];
-}
 
 function OverviewCard({
   title,
@@ -229,36 +198,28 @@ function OverviewCard({
 }
 
 function SyncPass() {
-  const [selectedPlanId, setSelectedPlanId] = useState<PlanId>("plus");
+  const shared = useRewards();
+  const { availableCredits, realizedSavingsPaise } = rewardTotals(shared);
+  const selectedPlanId = shared.membership.planId;
   const [planConfirmation, setPlanConfirmation] = useState("");
-  const [claimedOffers, setClaimedOffers] = useState<Set<number>>(
-    () => new Set(),
-  );
-  const [offers] = useState(createOffers);
-  const [activity] = useState(createPassActivity);
-  const [validUntil] = useState(() => {
-    const date = new Date();
-    date.setFullYear(date.getFullYear() + 1);
-    return date;
-  });
-
+  const [offers] = useState(() => createOffers(new Date(shared.membership.startedAt)));
+  const validUntil = shared.membership.expiresAt ? new Date(shared.membership.expiresAt) : null;
   const selectedPlan = plans.find((plan) => plan.id === selectedPlanId) ?? plans[0];
-  const offersAvailable = offers.filter(
-    (offer) => !claimedOffers.has(offer.id),
-  ).length;
-  const totalSavings = activity
-    .filter((entry) => entry.type === "saving")
-    .reduce((total, entry) => total + entry.amount, 0);
+  const offersAvailable = offers.filter((offer) => !shared.claimedOffers.includes(String(offer.id))).length;
+  const totalSavings = realizedSavingsPaise / 100;
+  const activity = [
+    ...shared.ledger.map((entry) => ({ id: entry.id, description: entry.description, date: new Date(entry.createdAt), amount: entry.creditsDelta, type: "credit" as const })),
+    ...shared.membershipActivity.map((entry) => ({ id: entry.id, description: entry.description, date: new Date(entry.createdAt), amount: 0, type: "membership" as const })),
+    ...shared.entitlements.filter((entry) => entry.status === "applied").map((entry) => ({ id: `saving-${entry.id}`, description: "Reward applied to an order", date: new Date(entry.appliedAt!), amount: entry.realizedSavingsPaise! / 100, type: "saving" as const })),
+  ].sort((a, b) => b.date.getTime() - a.date.getTime());
 
   function selectPlan(plan: MembershipPlan) {
-    setSelectedPlanId(plan.id);
-    setPlanConfirmation(
-      `${plan.name} plan selected. This demo does not process payments.`,
-    );
+    shared.selectPlan(plan.id);
+    setPlanConfirmation(`${plan.name} plan selected. This demo does not process payments.`);
   }
 
   function claimOffer(offerId: number) {
-    setClaimedOffers((current) => new Set(current).add(offerId));
+    shared.claimOffer(String(offerId));
   }
 
   return (
@@ -336,7 +297,7 @@ function SyncPass() {
                     <p className="text-xs text-slate-400">Valid through</p>
                     <p className="mt-1 flex items-center gap-1.5 text-sm font-semibold">
                       <CalendarDays size={14} aria-hidden="true" />
-                      {formatDate(validUntil)}
+                      {validUntil ? formatDate(validUntil) : "No expiry"}
                     </p>
                   </div>
                 </div>
@@ -391,15 +352,15 @@ function SyncPass() {
           />
           <OverviewCard
             title="Available Food Credits"
-            value="350 credits"
-            note="Ready to use on eligible orders"
+            value={`${availableCredits} credits`}
+            note="Available in your demo wallet"
             icon={Wallet}
             tone="bg-sky-100 text-sky-700"
           />
           <OverviewCard
             title="Total Savings Earned"
             value={formatCurrency(totalSavings)}
-            note="From recent pass activity"
+            note="Realized from applied rewards"
             icon={HandCoins}
             tone="bg-emerald-100 text-emerald-700"
           />
@@ -535,7 +496,7 @@ function SyncPass() {
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
           {offers.map((offer) => {
             const Icon = offer.icon;
-            const isClaimed = claimedOffers.has(offer.id);
+            const isClaimed = shared.claimedOffers.includes(String(offer.id));
 
             return (
               <article
@@ -643,7 +604,7 @@ function SyncPass() {
                 >
                   {isSaving
                     ? `+${formatCurrency(entry.amount)} saved`
-                    : `-${entry.amount} credits`}
+                    : entry.type === "credit" ? `${entry.amount > 0 ? "+" : ""}${entry.amount} credits` : "Demo activity"}
                 </p>
               </article>
             );

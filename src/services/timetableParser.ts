@@ -1,4 +1,4 @@
-import type { OcrWord } from "./timetableOcr";
+import type { GeminiTimetableResult, OcrWord } from "./timetableOcr";
 
 export const weekdays = [
   "Monday",
@@ -9,16 +9,23 @@ export const weekdays = [
   "Saturday",
 ] as const;
 
-export type Weekday = (typeof weekdays)[number];
+/** Imported schedules may use any unique subset of the existing campus week. */
+export const supportedWeekdays = weekdays;
+
+export type Weekday = (typeof supportedWeekdays)[number];
 
 export type ParsedTimetableRow = {
   time: string;
 } & Record<Weekday, string>;
 export type TimetableCellSource = "ocr" | "manual" | "demo";
+export type TimetableCellKind = "class" | "break" | "extra_class" | "unknown" | "manual" | "demo";
 export type ReviewableTimetableRow = ParsedTimetableRow & {
   confidence?: Partial<Record<Weekday, number>>;
   needsReview?: Partial<Record<Weekday, boolean>>;
   source?: Partial<Record<Weekday, TimetableCellSource>>;
+  kind?: Partial<Record<Weekday, TimetableCellKind>>;
+  /** A shared ID marks cells that came from one Gemini merged region. */
+  mergedGroup?: Partial<Record<Weekday, string>>;
 };
 
 export interface ParsedPeriod {
@@ -36,6 +43,16 @@ export interface ParsedEntry {
   abbreviation: string;
   confidence: number;
   needsReview: boolean;
+  kind?: TimetableCellKind;
+  mergedGroup?: string;
+}
+
+export interface MergedTimetableEntry {
+  id: string;
+  days: Weekday[];
+  periodIds: string[];
+  subject: string;
+  kind: "class" | "break" | "extra_class" | "unknown";
 }
 
 export interface StructuredTimetable {
@@ -43,9 +60,12 @@ export interface StructuredTimetable {
   periods: ParsedPeriod[];
   entries: ParsedEntry[];
   rows: ReviewableTimetableRow[];
+  mergedEntries: MergedTimetableEntry[];
+  unmappedWeekdayLabels?: string[];
+  engine?: "gemini" | "tesseract";
 }
 
-const dayPattern = /\b(mon(?:day)?|tues?(?:day)?|wed(?:nesday)?|thur?s?(?:day)?|fri(?:day)?|sat(?:urday)?)\b/gi;
+const dayPattern = /\b(mon(?:day)?|tues?(?:day)?|wed(?:nesday)?|thur?s?(?:day)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b/gi;
 const timePattern = /\b\d{1,2}(?:[:.]\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?\s*(?:-|–|—|to)\s*\d{1,2}(?:[:.]\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?\b/i;
 
 const dayFromToken = (token: string): Weekday | null => {
@@ -151,14 +171,14 @@ export function parseTimetableText(text: string): ParsedTimetableRow[] {
   }
 
   return [...rowsByTime.values()].filter((row) =>
-    weekdays.some((day) => row[day].length > 0),
+    supportedWeekdays.some((day) => row[day].length > 0),
   );
 }
 
 function normalizeDay(value: string): Weekday | null {
   const normalized = value.toLowerCase().replace(/[^a-z]/g, "");
   if (normalized.length < 3) return null;
-  return weekdays.find((day) => day.toLowerCase().startsWith(normalized.slice(0, 3))) ?? null;
+  return supportedWeekdays.find((day) => day.toLowerCase().startsWith(normalized.slice(0, 3))) ?? null;
 }
 
 function parseTimeRange(value: string) {
@@ -248,16 +268,11 @@ export function parseTimetableGrid(
 
   const entries: ParsedEntry[] = [];
   const rows: ReviewableTimetableRow[] = periods.map((period) => ({
-    time:
+    ...emptyRow(
       period.startTime && period.endTime
         ? `${period.startTime} - ${period.endTime}`
         : `Period ${period.id}`,
-    Monday: "",
-    Tuesday: "",
-    Wednesday: "",
-    Thursday: "",
-    Friday: "",
-    Saturday: "",
+    ),
     confidence: {},
     needsReview: {},
     source: {},
@@ -298,5 +313,119 @@ export function parseTimetableGrid(
     }
   }
 
-  return { days: [...weekdays], periods, entries, rows };
+  return {
+    days: [...weekdays],
+    periods,
+    entries,
+    rows,
+    mergedEntries: [],
+    engine: "tesseract",
+  };
+}
+
+/**
+ * Convert Gemini's explicit grid relationships into the existing editable
+ * period-by-weekday view. Unknown cells remain visible and reviewable; breaks
+ * remain distinct from classes; merged regions keep a shared group ID.
+ */
+export function parseGeminiTimetable(
+  extraction: GeminiTimetableResult,
+): StructuredTimetable {
+  const weekdayColumns = [...extraction.weekdays].sort((left, right) => left.position - right.position);
+  const selectedDays: Weekday[] = [];
+  const dayById = new Map<string, Weekday>();
+  const unmappedWeekdayLabels: string[] = [];
+
+  for (const column of weekdayColumns) {
+    const day = normalizeDay(column.label);
+    if (day && !selectedDays.includes(day)) {
+      selectedDays.push(day);
+      dayById.set(column.id, day);
+    } else if (!day) {
+      unmappedWeekdayLabels.push(column.label);
+    }
+  }
+
+  const sourcePeriods = [...extraction.periods].sort((left, right) => left.position - right.position);
+  const periodIndexById = new Map<string, number>();
+  const periods: ParsedPeriod[] = sourcePeriods.map((period, index) => {
+    periodIndexById.set(period.id, index);
+    return {
+      id: index + 1,
+      startTime: period.start_time ?? "",
+      endTime: period.end_time ?? "",
+      confidence: 0,
+      needsReview: !period.start_time || !period.end_time,
+    };
+  });
+  const rows: ReviewableTimetableRow[] = periods.map((period, index) => ({
+    ...emptyRow(
+      period.startTime && period.endTime
+        ? `${period.startTime} - ${period.endTime}`
+        : sourcePeriods[index]?.label || `Period ${period.id}`,
+    ),
+    confidence: {},
+    needsReview: {},
+    source: {},
+    kind: {},
+    mergedGroup: {},
+  }));
+
+  const entries: ParsedEntry[] = [];
+  const mergedEntries: MergedTimetableEntry[] = [];
+  for (const entry of extraction.entries) {
+    const days = entry.weekday_ids
+      .map((weekdayId) => dayById.get(weekdayId))
+      .filter((day): day is Weekday => Boolean(day));
+    const periodIndexes = entry.period_ids
+      .map((periodId) => periodIndexById.get(periodId))
+      .filter((index): index is number => index !== undefined)
+      .sort((left, right) => left - right);
+    if (!days.length || !periodIndexes.length) continue;
+
+    const isMerged = days.length > 1 || periodIndexes.length > 1;
+    if (isMerged) {
+      mergedEntries.push({
+        id: entry.id,
+        days,
+        periodIds: [...entry.period_ids],
+        subject: entry.subject,
+        kind: entry.kind,
+      });
+    }
+
+    for (const day of days) {
+      for (const periodIndex of periodIndexes) {
+        const row = rows[periodIndex];
+        const hasMissingTime = periods[periodIndex].needsReview;
+        const needsReview = entry.kind === "unknown" || hasMissingTime;
+        row[day] = entry.subject;
+        row.confidence![day] = 0;
+        row.needsReview![day] = needsReview;
+        row.source![day] = "ocr";
+        row.kind![day] = entry.kind;
+        if (isMerged) row.mergedGroup![day] = entry.id;
+        entries.push({
+          day,
+          period: periodIndex + 1,
+          subject: entry.subject,
+          abbreviation: isAbbreviation(entry.subject) ? entry.subject : "",
+          confidence: 0,
+          needsReview,
+          kind: entry.kind,
+          mergedGroup: isMerged ? entry.id : undefined,
+        });
+      }
+    }
+  }
+
+  return {
+    days: selectedDays,
+    periods,
+    entries,
+    rows,
+    mergedEntries,
+    unmappedWeekdayLabels,
+    engine: "gemini",
+  };
 }

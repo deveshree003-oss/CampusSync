@@ -1,4 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
+import { useRewards } from "../hooks/useRewards";
+import { claimKey, rewardTotals } from "../context/rewardsReducer";
+import { simulatedOpportunities } from "../data/rewards";
 import {
   ArrowUpRight,
   BadgeCheck,
@@ -21,8 +24,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-type ActivityType = "earned" | "redeemed";
-
 type EarnOpportunity = {
   id: string;
   title: string;
@@ -32,23 +33,6 @@ type EarnOpportunity = {
   tone: string;
 };
 
-type Reward = {
-  id: string;
-  title: string;
-  description: string;
-  cost: number;
-  savings: number;
-  icon: LucideIcon;
-  tone: string;
-};
-
-type CreditActivity = {
-  id: number;
-  title: string;
-  detail: string;
-  credits: number;
-  type: ActivityType;
-};
 
 const earnOpportunities: EarnOpportunity[] = [
   {
@@ -59,102 +43,17 @@ const earnOpportunities: EarnOpportunity[] = [
     icon: ShoppingBag,
     tone: "bg-orange-100 text-orange-600",
   },
-  {
-    id: "group-order",
-    title: "Join a group order",
-    description: "Order together and unlock extra credit rewards.",
-    credits: 20,
-    icon: Users,
-    tone: "bg-sky-100 text-sky-700",
-  },
-  {
-    id: "refer-friend",
-    title: "Refer a friend",
-    description: "Invite a classmate to make campus meals simpler.",
-    credits: 50,
-    icon: UserPlus,
-    tone: "bg-violet-100 text-violet-700",
-  },
-  {
-    id: "weekly-challenge",
-    title: "Complete a weekly challenge",
-    description: "Finish this week’s smart food habit challenge.",
-    credits: 30,
-    icon: Trophy,
-    tone: "bg-amber-100 text-amber-700",
-  },
-  {
-    id: "daily-check-in",
-    title: "Daily check-in",
-    description: "A small daily check-in keeps your streak moving.",
-    credits: 5,
-    icon: CalendarDays,
-    tone: "bg-emerald-100 text-emerald-700",
-  },
+  ...simulatedOpportunities.map((opportunity) => ({
+    ...opportunity,
+    ...({
+      "group-order": { description: "Order together and unlock extra credit rewards.", icon: Users, tone: "bg-sky-100 text-sky-700" },
+      "refer-friend": { description: "Invite a classmate to make campus meals simpler.", icon: UserPlus, tone: "bg-violet-100 text-violet-700" },
+      "weekly-challenge": { description: "Finish this week’s smart food habit challenge.", icon: Trophy, tone: "bg-amber-100 text-amber-700" },
+      "daily-check-in": { description: "A small daily check-in keeps your streak moving.", icon: CalendarDays, tone: "bg-emerald-100 text-emerald-700" },
+    })[opportunity.id],
+  })),
 ];
 
-const rewards: Reward[] = [
-  {
-    id: "discount-10",
-    title: "₹10 food discount",
-    description: "Apply to any eligible campus food order.",
-    cost: 100,
-    savings: 10,
-    icon: IndianRupee,
-    tone: "bg-orange-100 text-orange-600",
-  },
-  {
-    id: "discount-25",
-    title: "₹25 food discount",
-    description: "A little more value for your next meal.",
-    cost: 250,
-    savings: 25,
-    icon: HandCoins,
-    tone: "bg-violet-100 text-violet-700",
-  },
-  {
-    id: "discount-50",
-    title: "₹50 food discount",
-    description: "Save more when you’re ordering for a busy day.",
-    cost: 500,
-    savings: 50,
-    icon: Gift,
-    tone: "bg-rose-100 text-rose-700",
-  },
-  {
-    id: "free-delivery",
-    title: "Free delivery",
-    description: "Skip the delivery charge on your next eligible order.",
-    cost: 75,
-    savings: 30,
-    icon: Truck,
-    tone: "bg-sky-100 text-sky-700",
-  },
-];
-
-const initialActivity: CreditActivity[] = [
-  {
-    id: 1,
-    title: "Group order completed",
-    detail: "The Noodle Bowl · Today",
-    credits: 20,
-    type: "earned",
-  },
-  {
-    id: 2,
-    title: "₹25 food discount redeemed",
-    detail: "Campus Cafe · Yesterday",
-    credits: 250,
-    type: "redeemed",
-  },
-  {
-    id: 3,
-    title: "Daily check-in reward",
-    detail: "5-day streak · Yesterday",
-    credits: 5,
-    type: "earned",
-  },
-];
 
 function formatCurrency(amount: number) {
   return new Intl.NumberFormat("en-IN", {
@@ -195,103 +94,35 @@ function OverviewCard({
 }
 
 function SyncCredits() {
-  const [availableCredits, setAvailableCredits] = useState(350);
-  const [lifetimeEarned, setLifetimeEarned] = useState(1240);
-  const [creditsRedeemed, setCreditsRedeemed] = useState(890);
-  const [totalSavings, setTotalSavings] = useState(175);
-  const [claimedOpportunities, setClaimedOpportunities] = useState<Set<string>>(
-    () => new Set(),
-  );
-  const [activity, setActivity] = useState<CreditActivity[]>(initialActivity);
-  const [notice, setNotice] = useState<{
-    kind: "success" | "error";
-    message: string;
-  } | null>(null);
-
-  const nextBonus = useMemo(() => {
-    const milestone = Math.ceil((availableCredits + 1) / 100) * 100;
-    return milestone - availableCredits;
-  }, [availableCredits]);
-
+  const shared = useRewards();
+  const [claimTime, setClaimTime] = useState(() => new Date().toISOString());
+  useEffect(() => {
+    const refresh = () => setClaimTime(new Date().toISOString());
+    const timer = window.setInterval(refresh, 60_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
+  }, []);
+  const { availableCredits, lifetimeEarned, creditsRedeemed, realizedSavingsPaise } = rewardTotals(shared);
+  const notice = shared.notice;
+  const claimedOpportunities = new Set(shared.claims.map((entry) => entry.key));
+  const nextBonus = 100 - (lifetimeEarned % 100);
+  const activity = shared.ledger.map((entry) => ({
+    id: entry.id, title: entry.description,
+    detail: new Date(entry.createdAt).toLocaleString("en-IN"),
+    credits: Math.abs(entry.creditsDelta), type: entry.creditsDelta >= 0 ? "earned" : "redeemed",
+  }));
+  const rewardStyles: Record<string, { icon: LucideIcon; tone: string }> = {
+    "discount-10": { icon: IndianRupee, tone: "bg-orange-100 text-orange-600" },
+    "discount-25": { icon: HandCoins, tone: "bg-violet-100 text-violet-700" },
+    "discount-50": { icon: Gift, tone: "bg-rose-100 text-rose-700" },
+    "free-delivery": { icon: Truck, tone: "bg-sky-100 text-sky-700" },
+  };
   const overviewCards = [
-    {
-      title: "Available Credits",
-      value: `${availableCredits} credits`,
-      note: "Ready to redeem today",
-      icon: Coins,
-      tone: "bg-orange-100 text-orange-600",
-    },
-    {
-      title: "Lifetime Credits Earned",
-      value: lifetimeEarned.toLocaleString("en-IN"),
-      note: "Every reward you’ve collected",
-      icon: TrendingUp,
-      tone: "bg-emerald-100 text-emerald-700",
-    },
-    {
-      title: "Credits Redeemed",
-      value: creditsRedeemed.toLocaleString("en-IN"),
-      note: "Put toward food perks",
-      icon: Gift,
-      tone: "bg-violet-100 text-violet-700",
-    },
-    {
-      title: "Total Savings",
-      value: formatCurrency(totalSavings),
-      note: "Saved using SyncCredits",
-      icon: HandCoins,
-      tone: "bg-sky-100 text-sky-700",
-    },
+    { title: "Available Credits", value: `${availableCredits} credits`, note: "Available in this demo", icon: Coins, tone: "bg-orange-100 text-orange-600" },
+    { title: "Lifetime Credits Earned", value: lifetimeEarned.toLocaleString("en-IN"), note: "Every reward you’ve collected", icon: TrendingUp, tone: "bg-emerald-100 text-emerald-700" },
+    { title: "Credits Redeemed", value: creditsRedeemed.toLocaleString("en-IN"), note: "Exchanged for rewards", icon: Gift, tone: "bg-violet-100 text-violet-700" },
+    { title: "Total Savings", value: formatCurrency(realizedSavingsPaise / 100), note: "Realized on completed orders", icon: HandCoins, tone: "bg-sky-100 text-sky-700" },
   ];
-
-  function addActivity(entry: Omit<CreditActivity, "id">) {
-    setActivity((current) => [
-      { ...entry, id: Date.now() },
-      ...current,
-    ]);
-  }
-
-  function claimCredits(opportunity: EarnOpportunity) {
-    if (claimedOpportunities.has(opportunity.id)) return;
-
-    setClaimedOpportunities((current) => new Set(current).add(opportunity.id));
-    setAvailableCredits((current) => current + opportunity.credits);
-    setLifetimeEarned((current) => current + opportunity.credits);
-    addActivity({
-      title: opportunity.title,
-      detail: "Claimed just now",
-      credits: opportunity.credits,
-      type: "earned",
-    });
-    setNotice({
-      kind: "success",
-      message: `+${opportunity.credits} credits added to your wallet.`,
-    });
-  }
-
-  function redeemReward(reward: Reward) {
-    if (availableCredits < reward.cost) {
-      setNotice({
-        kind: "error",
-        message: `You need ${reward.cost - availableCredits} more credits to redeem ${reward.title}.`,
-      });
-      return;
-    }
-
-    setAvailableCredits((current) => current - reward.cost);
-    setCreditsRedeemed((current) => current + reward.cost);
-    setTotalSavings((current) => current + reward.savings);
-    addActivity({
-      title: `${reward.title} redeemed`,
-      detail: "Added to your food rewards · Just now",
-      credits: reward.cost,
-      type: "redeemed",
-    });
-    setNotice({
-      kind: "success",
-      message: `${reward.title} is ready to use on your next eligible order.`,
-    });
-  }
 
   return (
     <div className="mx-auto w-full max-w-7xl space-y-7">
@@ -374,13 +205,13 @@ function SyncCredits() {
 
             <div className="mt-8 border-t border-white/10 pt-4">
               <div className="flex items-center justify-between gap-3 text-xs">
-                <span className="text-slate-400">Next 100-credit milestone</span>
+                <span className="text-slate-400">Next lifetime 100-credit milestone</span>
                 <span className="font-semibold text-orange-200">{nextBonus} to go</span>
               </div>
               <div className="mt-2 h-2 overflow-hidden rounded-full bg-white/10">
                 <div
                   className="h-full rounded-full bg-orange-400 transition-[width]"
-                  style={{ width: `${availableCredits % 100 || 100}%` }}
+                  style={{ width: `${lifetimeEarned % 100}%` }}
                 />
               </div>
             </div>
@@ -402,19 +233,20 @@ function SyncCredits() {
               Earn Credits
             </h2>
             <p className="mt-1 text-sm text-slate-500">
-              Complete an activity below to add its reward to your wallet.
+              Food orders earn credits automatically. Other activities are unverified simulations.
             </p>
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-50 px-3 py-1.5 text-xs font-semibold text-orange-700">
             <Sparkles size={14} aria-hidden="true" />
-            {earnOpportunities.length - claimedOpportunities.size} rewards available
+            {earnOpportunities.filter((item) => item.id !== "food-order" && !claimedOpportunities.has(claimKey(item.id, claimTime) ?? "")).length} simulated rewards available
           </span>
         </div>
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-5">
           {earnOpportunities.map((opportunity) => {
             const Icon = opportunity.icon;
-            const isClaimed = claimedOpportunities.has(opportunity.id);
+            const isAutomatic = opportunity.id === "food-order";
+            const isClaimed = !isAutomatic && claimedOpportunities.has(claimKey(opportunity.id, claimTime) ?? "");
 
             return (
               <article
@@ -433,17 +265,18 @@ function SyncCredits() {
                 <p className="mt-2 flex-1 text-sm leading-relaxed text-slate-500">
                   {opportunity.description}
                 </p>
+                <p className="mt-2 text-xs text-slate-400">{isAutomatic ? "Earned automatically after a completed food order" : "Simulated · not verified"}</p>
                 <button
                   type="button"
-                  disabled={isClaimed}
-                  onClick={() => claimCredits(opportunity)}
+                  disabled={isClaimed || isAutomatic}
+                  onClick={() => shared.claim(opportunity.id)}
                   className={`mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${
-                    isClaimed
+                    isClaimed || isAutomatic
                       ? "cursor-default bg-emerald-50 text-emerald-700"
                       : "border border-orange-200 text-orange-600 hover:bg-orange-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500"
                   }`}
                 >
-                  {isClaimed ? (
+                  {isAutomatic ? "Automatic" : isClaimed ? (
                     <>
                       <Check size={16} aria-hidden="true" />
                       Claimed
@@ -466,17 +299,17 @@ function SyncCredits() {
               Redeem Rewards
             </h2>
             <p className="mt-1 text-sm text-slate-500">
-              Redeem credits for savings on your next eligible order.
+              Redeem demo credits for rewards. Checkout application is not available yet.
             </p>
           </div>
           <span className="text-sm font-semibold text-slate-600">{availableCredits} credits available</span>
         </div>
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-          {rewards.map((reward) => {
-            const Icon = reward.icon;
-            const canRedeem = availableCredits >= reward.cost;
-            const creditGap = reward.cost - availableCredits;
+          {shared.rewards.map((reward) => {
+            const { icon: Icon, tone } = rewardStyles[reward.id] ?? { icon: Gift, tone: "bg-orange-100 text-orange-600" };
+            const canRedeem = availableCredits >= reward.creditCost;
+            const creditGap = reward.creditCost - availableCredits;
 
             return (
               <article
@@ -484,19 +317,19 @@ function SyncCredits() {
                 className="flex h-full flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
               >
                 <div className="flex items-start justify-between gap-3">
-                  <span className={`rounded-xl p-3 ${reward.tone}`}>
+                  <span className={`rounded-xl p-3 ${tone}`}>
                     <Icon size={21} aria-hidden="true" />
                   </span>
                   <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700">
-                    {reward.cost} credits
+                    {reward.creditCost} credits
                   </span>
                 </div>
-                <h3 className="mt-4 text-lg font-bold text-slate-900">{reward.title}</h3>
+                <h3 className="mt-4 text-lg font-bold text-slate-900">{reward.name}</h3>
                 <p className="mt-2 flex-1 text-sm leading-relaxed text-slate-500">
                   {reward.description}
                 </p>
                 <p className="mt-4 text-xs font-semibold text-emerald-700">
-                  Save {formatCurrency(reward.savings)}
+                  {reward.benefit.type === "food_discount" ? `Potential ${formatCurrency(reward.benefit.amountPaise / 100)} discount` : "Delivery fee waived when eligible"}
                 </p>
                 {!canRedeem && (
                   <p className="mt-1 text-xs font-medium text-rose-600">
@@ -506,7 +339,7 @@ function SyncCredits() {
                 <button
                   type="button"
                   aria-disabled={!canRedeem}
-                  onClick={() => redeemReward(reward)}
+                  onClick={() => shared.redeem(reward.id)}
                   className={`mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500 ${
                     canRedeem
                       ? "bg-orange-500 text-white hover:bg-orange-600"

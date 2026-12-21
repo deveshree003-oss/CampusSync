@@ -15,6 +15,15 @@ export interface OcrProgress {
   status: string;
 }
 
+export interface OcrTiming {
+  stage: "image_preparation" | "browser_fetch" | "response_json" | "browser_request";
+  durationMs: number;
+  status?: number;
+  inputBytes?: number;
+  outputBytes?: number;
+  cropped?: boolean;
+}
+
 export interface OcrWord {
   text: string;
   confidence: number;
@@ -27,6 +36,155 @@ export interface TimetableOcrResult {
   words: OcrWord[];
   width: number;
   height: number;
+}
+
+export type GeminiEntryKind = "class" | "break" | "extra_class" | "unknown";
+
+export interface GeminiWeekday {
+  id: string;
+  label: string;
+  position: number;
+}
+
+export interface GeminiPeriod {
+  id: string;
+  label: string;
+  position: number;
+  start_time: string | null;
+  end_time: string | null;
+}
+
+export interface GeminiTimetableEntry {
+  id: string;
+  kind: GeminiEntryKind;
+  subject: string;
+  weekday_ids: string[];
+  period_ids: string[];
+}
+
+export interface GeminiTimetableResult {
+  weekdays: GeminiWeekday[];
+  periods: GeminiPeriod[];
+  entries: GeminiTimetableEntry[];
+}
+
+export const MAX_GEMINI_UPLOAD_BYTES = 10 * 1024 * 1024;
+export const GEMINI_SCAN_TIMEOUT_MS = 260_000;
+
+export type TimetableScanErrorCode =
+  | "invalid_file"
+  | "invalid_response"
+  | "network"
+  | "timeout"
+  | "cancelled"
+  | "service";
+
+export class TimetableScanError extends Error {
+  readonly code: TimetableScanErrorCode;
+  readonly status: number | null;
+
+  constructor(
+    message: string,
+    code: TimetableScanErrorCode,
+    status: number | null = null,
+  ) {
+    super(message);
+    this.name = "TimetableScanError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+export function isGeminiTimetableResult(value: unknown): value is GeminiTimetableResult {
+  if (!isRecord(value)) return false;
+  const { weekdays, periods, entries } = value;
+  if (
+    !Array.isArray(weekdays) ||
+    !weekdays.length ||
+    !Array.isArray(periods) ||
+    !periods.length ||
+    !Array.isArray(entries)
+  ) {
+    return false;
+  }
+
+  const weekdayIds = new Set<string>();
+  const weekdayPositions = new Set<number>();
+  for (const weekday of weekdays) {
+    if (
+      !isRecord(weekday) ||
+      !isNonEmptyString(weekday.id) ||
+      !isNonEmptyString(weekday.label) ||
+      typeof weekday.position !== "number" ||
+      !Number.isInteger(weekday.position) ||
+      weekday.position < 0 ||
+      weekdayIds.has(weekday.id) ||
+      weekdayPositions.has(weekday.position)
+    ) {
+      return false;
+    }
+    weekdayIds.add(weekday.id);
+    weekdayPositions.add(weekday.position);
+  }
+
+  const periodIds = new Set<string>();
+  const periodPositions = new Set<number>();
+  for (const period of periods) {
+    if (
+      !isRecord(period) ||
+      !isNonEmptyString(period.id) ||
+      !isNonEmptyString(period.label) ||
+      typeof period.position !== "number" ||
+      !Number.isInteger(period.position) ||
+      period.position < 0 ||
+      !(typeof period.start_time === "string" || period.start_time === null) ||
+      !(typeof period.end_time === "string" || period.end_time === null) ||
+      periodIds.has(period.id) ||
+      periodPositions.has(period.position)
+    ) {
+      return false;
+    }
+    periodIds.add(period.id);
+    periodPositions.add(period.position);
+  }
+
+  const entryKinds: ReadonlySet<string> = new Set([
+    "class",
+    "break",
+    "extra_class",
+    "unknown",
+  ]);
+  const entryIds = new Set<string>();
+  for (const entry of entries) {
+    if (
+      !isRecord(entry) ||
+      !isNonEmptyString(entry.id) ||
+      typeof entry.kind !== "string" ||
+      !entryKinds.has(entry.kind) ||
+      !isNonEmptyString(entry.subject) ||
+      entryIds.has(entry.id) ||
+      !Array.isArray(entry.weekday_ids) ||
+      !entry.weekday_ids.length ||
+      !entry.weekday_ids.every((id) => typeof id === "string" && weekdayIds.has(id)) ||
+      new Set(entry.weekday_ids).size !== entry.weekday_ids.length ||
+      !Array.isArray(entry.period_ids) ||
+      !entry.period_ids.length ||
+      !entry.period_ids.every((id) => typeof id === "string" && periodIds.has(id)) ||
+      new Set(entry.period_ids).size !== entry.period_ids.length
+    ) {
+      return false;
+    }
+    entryIds.add(entry.id);
+  }
+  return true;
 }
 
 const isPdfFile = (file: File) =>
@@ -92,6 +250,228 @@ async function renderImageFile(file: File) {
     return canvas;
   } finally {
     URL.revokeObjectURL(url);
+  }
+}
+
+function isFullRegion(region?: NormalizedRegion) {
+  return !region || (
+    region.x === 0 &&
+    region.y === 0 &&
+    region.width === 1 &&
+    region.height === 1
+  );
+}
+
+async function cropImageForGemini(file: File, region?: NormalizedRegion): Promise<Blob> {
+  if (isFullRegion(region)) return file;
+
+  const source = await renderImageFile(file);
+  const x = Math.max(0, Math.min(1, region?.x ?? 0));
+  const y = Math.max(0, Math.min(1, region?.y ?? 0));
+  const width = Math.min(1 - x, Math.max(0.05, region?.width ?? 1));
+  const height = Math.min(1 - y, Math.max(0.05, region?.height ?? 1));
+  const crop = window.document.createElement("canvas");
+  crop.width = Math.max(1, Math.floor(source.width * width));
+  crop.height = Math.max(1, Math.floor(source.height * height));
+  const context = crop.getContext("2d");
+  if (!context) throw new Error("This browser could not prepare the selected timetable area.");
+
+  context.drawImage(
+    source,
+    Math.floor(source.width * x),
+    Math.floor(source.height * y),
+    crop.width,
+    crop.height,
+    0,
+    0,
+    crop.width,
+    crop.height,
+  );
+  source.width = 0;
+  source.height = 0;
+
+  try {
+    return await new Promise<Blob>((resolve, reject) => {
+      crop.toBlob((blob) => {
+        if (blob) resolve(blob);
+        else reject(new Error("This browser could not prepare the selected timetable area."));
+      }, "image/png");
+    });
+  } finally {
+    crop.width = 0;
+    crop.height = 0;
+  }
+}
+
+function geminiErrorDetail(payload: unknown) {
+  if (
+    payload &&
+    typeof payload === "object" &&
+    "detail" in payload &&
+    typeof payload.detail === "string"
+  ) {
+    return payload.detail;
+  }
+  return "The timetable service could not extract this image.";
+}
+
+function getTimetableScanEndpoint() {
+  const configuredBaseUrl = import.meta.env.VITE_OCR_API_BASE_URL?.trim();
+  if (import.meta.env.DEV || !configuredBaseUrl) return "/api/timetable/scan";
+
+  try {
+    return new URL("/api/timetable/scan", configuredBaseUrl).toString();
+  } catch {
+    throw new TimetableScanError(
+      "The configured timetable service URL is invalid.",
+      "service",
+    );
+  }
+}
+
+function statusErrorMessage(status: number, payload: unknown) {
+  const detail = geminiErrorDetail(payload);
+  if (status === 400) return detail;
+  if (status === 429) return "The timetable service is rate limited. Wait a moment, then retry.";
+  if (status === 502) {
+    return "The timetable service could not extract this image. Retry the scan or select a clearer grid area.";
+  }
+  if (status === 503) {
+    return "The timetable service is not currently configured or available. Try again later.";
+  }
+  if (status === 504) {
+    return "The timetable service timed out. You can retry the scan.";
+  }
+  return detail;
+}
+
+/** Send an image to the local Gemini service. PDFs stay on the browser OCR path. */
+export async function scanTimetableWithGemini(
+  file: File,
+  onProgress: (progress: OcrProgress) => void = () => undefined,
+  region?: NormalizedRegion,
+  signal?: AbortSignal,
+  onTiming?: (timing: OcrTiming) => void,
+): Promise<GeminiTimetableResult> {
+  if (
+    !isImageFile(file) ||
+    !(/\.(png|jpe?g)$/i.test(file.name) || file.type === "image/png" || file.type === "image/jpeg")
+  ) {
+    throw new TimetableScanError(
+      "Gemini scanning accepts PNG, JPG, and JPEG timetable images. PDFs use browser OCR.",
+      "invalid_file",
+    );
+  }
+  if (file.size > MAX_GEMINI_UPLOAD_BYTES) {
+    throw new TimetableScanError(
+      "This image exceeds the 10 MB limit. Choose a smaller PNG or JPEG image.",
+      "invalid_file",
+    );
+  }
+  if (signal?.aborted) {
+    throw new TimetableScanError("The scan was cancelled.", "cancelled");
+  }
+
+  onProgress({ progress: 5, status: "Preparing selected timetable area" });
+  const preparationStarted = performance.now();
+  const image = await cropImageForGemini(file, region);
+  onTiming?.({
+    stage: "image_preparation",
+    durationMs: performance.now() - preparationStarted,
+    inputBytes: file.size,
+    outputBytes: image.size,
+    cropped: !isFullRegion(region),
+  });
+  if (signal?.aborted) {
+    throw new TimetableScanError("The scan was cancelled.", "cancelled");
+  }
+  const form = new FormData();
+  form.append("file", image, image instanceof File ? image.name : "timetable-grid.png");
+  onProgress({ progress: 30, status: "Gemini is extracting the timetable; temporary outages may be retried automatically" });
+
+  const controller = new AbortController();
+  const abortFromCaller = () => controller.abort();
+  signal?.addEventListener("abort", abortFromCaller, { once: true });
+  if (signal?.aborted) controller.abort();
+  let timedOut = false;
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, GEMINI_SCAN_TIMEOUT_MS);
+  let requestStarted: number | null = null;
+  try {
+    requestStarted = performance.now();
+    const response = await fetch(getTimetableScanEndpoint(), {
+      method: "POST",
+      body: form,
+      signal: controller.signal,
+    });
+    onTiming?.({
+      stage: "browser_fetch",
+      durationMs: performance.now() - requestStarted,
+      status: response.status,
+    });
+    let payload: unknown;
+    const responseJsonStarted = performance.now();
+    try {
+      payload = await response.json();
+    } catch {
+      if (timedOut || signal?.aborted) throw new Error("Scan request was aborted.");
+      if (response.ok) {
+        throw new TimetableScanError(
+          "The timetable service returned malformed JSON. Retry the scan.",
+          "invalid_response",
+          response.status,
+        );
+      }
+      payload = null;
+    } finally {
+      onTiming?.({
+        stage: "response_json",
+        durationMs: performance.now() - responseJsonStarted,
+      });
+    }
+    if (timedOut || signal?.aborted) throw new Error("Scan request was aborted.");
+    if (!response.ok) {
+      throw new TimetableScanError(
+        statusErrorMessage(response.status, payload),
+        response.status === 400 ? "invalid_file" : "service",
+        response.status,
+      );
+    }
+    if (!isGeminiTimetableResult(payload)) {
+      throw new TimetableScanError(
+        "The timetable service returned malformed extraction data. Retry the scan.",
+        "invalid_response",
+        response.status,
+      );
+    }
+    onProgress({ progress: 100, status: "Structured timetable extraction complete" });
+    return payload;
+  } catch (error) {
+    if (error instanceof TimetableScanError) throw error;
+    if (timedOut) {
+      throw new TimetableScanError(
+        "Timetable extraction timed out after allowing time for the backend's automatic retry. You can retry the scan.",
+        "timeout",
+      );
+    }
+    if (signal?.aborted) {
+      throw new TimetableScanError("The scan was cancelled.", "cancelled");
+    }
+    throw new TimetableScanError(
+      "Could not reach the timetable service. Check the backend connection and retry.",
+      "network",
+    );
+  } finally {
+    if (requestStarted !== null) {
+      onTiming?.({
+        stage: "browser_request",
+        durationMs: performance.now() - requestStarted,
+      });
+    }
+    clearTimeout(timeoutId);
+    signal?.removeEventListener("abort", abortFromCaller);
   }
 }
 

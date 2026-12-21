@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { products, vendors } from "../data/catalogue";
+import { useCart } from "../hooks/useCart";
+import type { ProductCategory } from "../types/commerce";
 import {
   BadgePercent,
   Check,
@@ -19,7 +22,8 @@ type FoodCategory = "Snacks" | "Meals" | "Beverages" | "Healthy" | "Combos";
 type CategoryFilter = "All" | FoodCategory;
 
 type FoodItem = {
-  id: number;
+  id: string;
+  listingId: string;
   name: string;
   restaurant: string;
   category: FoodCategory;
@@ -30,6 +34,11 @@ type FoodItem = {
   description: string;
   groupDiscountPercent: number | null;
   groupSize: number | null;
+  available: boolean;
+};
+
+const smartCategories: Partial<Record<ProductCategory, FoodCategory>> = {
+  snacks: "Snacks", meals: "Meals", beverages: "Beverages", healthy: "Healthy", combos: "Combos",
 };
 
 const categories: FoodCategory[] = [
@@ -71,118 +80,34 @@ const categoryStyles: Record<
   },
 };
 
-const foodItems: FoodItem[] = [
-  {
-    id: 1,
-    name: "Masala Dosa",
-    restaurant: "Campus Cafe",
-    category: "Meals",
-    price: 120,
-    rating: 4.8,
-    estimatedSavings: 35,
-    recommendationReason: "Best value",
-    description: "Crispy dosa with spiced potato, chutney, and sambar.",
-    groupDiscountPercent: 15,
-    groupSize: 3,
-  },
-  {
-    id: 2,
-    name: "Paneer Tikka Wrap",
-    restaurant: "The Noodle Bowl",
-    category: "Combos",
-    price: 160,
-    rating: 4.7,
-    estimatedSavings: 25,
-    recommendationReason: "Popular with students",
-    description: "Smoky paneer, crunchy greens, and mint yogurt dressing.",
-    groupDiscountPercent: 10,
-    groupSize: 4,
-  },
-  {
-    id: 3,
-    name: "Garden Power Bowl",
-    restaurant: "Green Market",
-    category: "Healthy",
-    price: 190,
-    rating: 4.9,
-    estimatedSavings: 40,
-    recommendationReason: "Healthy pick",
-    description: "Seasonal vegetables, grains, and house-made lemon dressing.",
-    groupDiscountPercent: 12,
-    groupSize: 3,
-  },
-  {
-    id: 4,
-    name: "Cold Coffee",
-    restaurant: "Grounds Coffee",
-    category: "Beverages",
-    price: 95,
-    rating: 4.6,
-    estimatedSavings: 20,
-    recommendationReason: "Student favorite",
-    description: "Chilled coffee blended smooth, topped with a little foam.",
-    groupDiscountPercent: null,
-    groupSize: null,
-  },
-  {
-    id: 5,
-    name: "Samosa Snack Box",
-    restaurant: "Campus Cafe",
-    category: "Snacks",
-    price: 75,
-    rating: 4.5,
-    estimatedSavings: 15,
-    recommendationReason: "Under ₹100",
-    description: "Two warm samosas served with tamarind and mint chutney.",
-    groupDiscountPercent: null,
-    groupSize: null,
-  },
-  {
-    id: 6,
-    name: "Thali + Chai Combo",
-    restaurant: "The Campus Kitchen",
-    category: "Combos",
-    price: 220,
-    rating: 4.8,
-    estimatedSavings: 55,
-    recommendationReason: "Great group deal",
-    description: "A filling daily thali paired with freshly brewed masala chai.",
-    groupDiscountPercent: 18,
-    groupSize: 5,
-  },
-  {
-    id: 7,
-    name: "Fruit & Yogurt Cup",
-    restaurant: "Green Market",
-    category: "Healthy",
-    price: 110,
-    rating: 4.4,
-    estimatedSavings: 18,
-    recommendationReason: "Light and fresh",
-    description: "Cut seasonal fruit with cool yogurt and a honey drizzle.",
-    groupDiscountPercent: null,
-    groupSize: null,
-  },
-  {
-    id: 8,
-    name: "Ginger Masala Chai",
-    restaurant: "Grounds Coffee",
-    category: "Beverages",
-    price: 35,
-    rating: 4.7,
-    estimatedSavings: 10,
-    recommendationReason: "Best under ₹50",
-    description: "Fresh ginger and warming spices in a comforting cup of chai.",
-    groupDiscountPercent: null,
-    groupSize: null,
-  },
-];
+// Adapt the source-specific canonical listings to the existing card and filter UI.
+const foodItems: FoodItem[] = products.flatMap((product) => {
+  const vendor = vendors.find((entry) => entry.id === product.vendorId);
+  const category = smartCategories[product.category];
+  if (!vendor || !category) return [];
+  return product.listings.filter((entry) => entry.source === "syncsmart").map((listing) => ({
+    id: product.id,
+    listingId: listing.id,
+    name: product.name,
+    restaurant: vendor.name,
+    category,
+    price: listing.pricePaise / 100,
+    rating: listing.rating,
+    estimatedSavings: (listing.estimatedSavingsPaise ?? 0) / 100,
+    recommendationReason: listing.recommendationReason ?? "",
+    description: product.description ?? "",
+    groupDiscountPercent: listing.groupDiscount?.percent ?? null,
+    groupSize: listing.groupDiscount?.minimumParticipants ?? null,
+    available: listing.availability !== "unavailable",
+  }));
+});
 
 function formatCurrency(amount: number) {
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency: "INR",
-    maximumFractionDigits: 0,
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
   }).format(amount);
 }
 
@@ -192,7 +117,7 @@ function RecommendationCard({
   cartQuantity,
 }: {
   item: FoodItem;
-  onAddToCart: (itemId: number) => void;
+  onAddToCart: (productId: string, listingId: string) => void;
   cartQuantity: number;
 }) {
   const { icon: Icon, placeholder, iconTone } = categoryStyles[item.category];
@@ -253,10 +178,11 @@ function RecommendationCard({
 
         <button
           type="button"
-          onClick={() => onAddToCart(item.id)}
-          className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-orange-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500"
+          onClick={() => onAddToCart(item.id, item.listingId)}
+          disabled={!item.available}
+          className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-orange-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
         >
-          {cartQuantity > 0 ? (
+          {!item.available ? "Unavailable" : cartQuantity > 0 ? (
             <>
               <Check size={16} aria-hidden="true" />
               Add another ({cartQuantity} in cart)
@@ -277,12 +203,7 @@ function SyncSmart() {
   const [search, setSearch] = useState("");
   const [activeCategory, setActiveCategory] = useState<CategoryFilter>("All");
   const [budgetInput, setBudgetInput] = useState("250");
-  const [cart, setCart] = useState<Record<number, number>>({});
-
-  const cartCount = Object.values(cart).reduce(
-    (total, quantity) => total + quantity,
-    0,
-  );
+  const { items: cart, totalQuantity: cartCount, addItem } = useCart();
   const budgetAmount = Number(budgetInput);
   const isBudgetValid =
     budgetInput.trim() !== "" &&
@@ -310,13 +231,6 @@ function SyncSmart() {
       Math.max(highest, item.groupDiscountPercent ?? 0),
     0,
   );
-
-  function addToCart(itemId: number) {
-    setCart((current) => ({
-      ...current,
-      [itemId]: (current[itemId] ?? 0) + 1,
-    }));
-  }
 
   return (
     <div className="mx-auto w-full max-w-7xl space-y-7">
@@ -512,10 +426,10 @@ function SyncSmart() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {recommendations.map((item) => (
               <RecommendationCard
-                key={item.id}
+                key={item.listingId}
                 item={item}
-                onAddToCart={addToCart}
-                cartQuantity={cart[item.id] ?? 0}
+                onAddToCart={addItem}
+                cartQuantity={cart.find((line) => line.listingId === item.listingId)?.quantity ?? 0}
               />
             ))}
           </div>

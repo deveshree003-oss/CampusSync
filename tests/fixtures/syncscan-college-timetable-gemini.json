@@ -1,0 +1,439 @@
+{
+  "weekdays": [
+    {
+      "id": "day-1",
+      "label": "Monday",
+      "position": 0
+    },
+    {
+      "id": "day-2",
+      "label": "Tuesday",
+      "position": 1
+    },
+    {
+      "id": "day-3",
+      "label": "Wednesday",
+      "position": 2
+    },
+    {
+      "id": "day-4",
+      "label": "Thursday",
+      "position": 3
+    },
+    {
+      "id": "day-5",
+      "label": "Friday",
+      "position": 4
+    },
+    {
+      "id": "day-6",
+      "label": "Saturday",
+      "position": 5
+    }
+  ],
+  "periods": [
+    {
+      "id": "period-1",
+      "label": "I",
+      "position": 0,
+      "start_time": "10:00",
+      "end_time": "11:00"
+    },
+    {
+      "id": "period-2",
+      "label": "II",
+      "position": 1,
+      "start_time": "11:00",
+      "end_time": "12:00"
+    },
+    {
+      "id": "period-3",
+      "label": "III",
+      "position": 2,
+      "start_time": "12:00",
+      "end_time": "13:00"
+    },
+    {
+      "id": "period-4",
+      "label": "IV",
+      "position": 3,
+      "start_time": "13:00",
+      "end_time": "14:00"
+    },
+    {
+      "id": "period-5",
+      "label": "V",
+      "position": 4,
+      "start_time": "14:00",
+      "end_time": "15:00"
+    },
+    {
+      "id": "period-6",
+      "label": "VI",
+      "position": 5,
+      "start_time": "15:00",
+      "end_time": "16:00"
+    },
+    {
+      "id": "period-7",
+      "label": "VII",
+      "position": 6,
+      "start_time": "16:00",
+      "end_time": "17:00"
+    }
+  ],
+  "entries": [
+    {
+      "id": "entry-1",
+      "kind": "class",
+      "subject": "EGD [AKT]",
+      "weekday_ids": [
+        "day-1"
+      ],
+      "period_ids": [
+        "period-1"
+      ]
+    },
+    {
+      "id": "entry-2",
+      "kind": "class",
+      "subject": "CHEM Lab/VLab [SB + SK]",
+      "weekday_ids": [
+        "day-1"
+      ],
+      "period_ids": [
+        "period-2",
+        "period-3"
+      ]
+    },
+    {
+      "id": "entry-3",
+      "kind": "break",
+      "subject": "BREAK",
+      "weekday_ids": [
+        "day-1",
+        "day-2",
+        "day-3",
+        "day-4",
+        "day-5",
+        "day-6"
+      ],
+      "period_ids": [
+        "period-4"
+      ]
+    },
+    {
+      "id": "entry-4",
+      "kind": "class",
+      "subject": "TG Interaction",
+      "weekday_ids": [
+        "day-1"
+      ],
+      "period_ids": [
+        "period-5",
+        "period-6",
+        "period-7"
+      ]
+    },
+    {
+      "id": "entry-5",
+      "kind": "class",
+      "subject": "ENG [AK]",
+      "weekday_ids": [
+        "day-2"
+      ],
+      "period_ids": [
+        "period-1"
+      ]
+    },
+    {
+      "id": "entry-6",
+      "kind": "class",
+      "subject": "M-I [SKS]",
+      "weekday_ids": [
+        "day-2"
+      ],
+      "period_ids": [
+        "period-2"
+      ]
+    },
+    {
+      "id": "entry-7",
+      "kind": "class",
+      "subject": "Library",
+      "weekday_ids": [
+        "day-2"
+      ],
+      "period_ids": [
+        "period-3"
+      ]
+    },
+    {
+      "id": "entry-8",
+      "kind": "class",
+      "subject": "BEE Lab [AKS+AK]",
+      "weekday_ids": [
+        "day-2"
+      ],
+      "period_ids": [
+        "period-5",
+        "period-6"
+      ]
+    },
+    {
+      "id": "entry-9",
+      "kind": "class",
+      "subject": "Library",
+      "weekday_ids": [
+        "day-2"
+      ],
+      "period_ids": [
+        "period-7"
+      ]
+    },
+    {
+      "id": "entry-10",
+      "kind": "class",
+      "subject": "ENG [AK]",
+      "weekday_ids": [
+        "day-3"
+      ],
+      "period_ids": [
+        "period-1"
+      ]
+    },
+    {
+      "id": "entry-11",
+      "kind": "class",
+      "subject": "M-I [SKS]",
+      "weekday_ids": [
+        "day-3"
+      ],
+      "period_ids": [
+        "period-2"
+      ]
+    },
+    {
+      "id": "entry-12",
+      "kind": "class",
+      "subject": "M-I (T) [SKS]",
+      "weekday_ids": [
+        "day-3"
+      ],
+      "period_ids": [
+        "period-3"
+      ]
+    },
+    {
+      "id": "entry-13",
+      "kind": "class",
+      "subject": "Library",
+      "weekday_ids": [
+        "day-3"
+      ],
+      "period_ids": [
+        "period-5"
+      ]
+    },
+    {
+      "id": "entry-14",
+      "kind": "class",
+      "subject": "Library",
+      "weekday_ids": [
+        "day-3"
+      ],
+      "period_ids": [
+        "period-6"
+      ]
+    },
+    {
+      "id": "entry-15",
+      "kind": "class",
+      "subject": "Sports/ Yoga",
+      "weekday_ids": [
+        "day-3"
+      ],
+      "period_ids": [
+        "period-7"
+      ]
+    },
+    {
+      "id": "entry-16",
+      "kind": "class",
+      "subject": "EGD Lab/VLab [AKT + VR]",
+      "weekday_ids": [
+        "day-4"
+      ],
+      "period_ids": [
+        "period-1",
+        "period-2"
+      ]
+    },
+    {
+      "id": "entry-17",
+      "kind": "class",
+      "subject": "CHEM [SB]",
+      "weekday_ids": [
+        "day-4"
+      ],
+      "period_ids": [
+        "period-3"
+      ]
+    },
+    {
+      "id": "entry-18",
+      "kind": "class",
+      "subject": "Library",
+      "weekday_ids": [
+        "day-4"
+      ],
+      "period_ids": [
+        "period-5"
+      ]
+    },
+    {
+      "id": "entry-19",
+      "kind": "class",
+      "subject": "Library",
+      "weekday_ids": [
+        "day-4"
+      ],
+      "period_ids": [
+        "period-6"
+      ]
+    },
+    {
+      "id": "entry-20",
+      "kind": "class",
+      "subject": "Sports/ Yoga",
+      "weekday_ids": [
+        "day-4"
+      ],
+      "period_ids": [
+        "period-7"
+      ]
+    },
+    {
+      "id": "entry-21",
+      "kind": "class",
+      "subject": "M-I (T) [SKS]",
+      "weekday_ids": [
+        "day-5"
+      ],
+      "period_ids": [
+        "period-1"
+      ]
+    },
+    {
+      "id": "entry-22",
+      "kind": "class",
+      "subject": "BEE [AKS]",
+      "weekday_ids": [
+        "day-5"
+      ],
+      "period_ids": [
+        "period-2"
+      ]
+    },
+    {
+      "id": "entry-23",
+      "kind": "class",
+      "subject": "CHEM [SB]",
+      "weekday_ids": [
+        "day-5"
+      ],
+      "period_ids": [
+        "period-3"
+      ]
+    },
+    {
+      "id": "entry-24",
+      "kind": "class",
+      "subject": "CHEM [SB]",
+      "weekday_ids": [
+        "day-5"
+      ],
+      "period_ids": [
+        "period-5"
+      ]
+    },
+    {
+      "id": "entry-25",
+      "kind": "class",
+      "subject": "Library",
+      "weekday_ids": [
+        "day-5"
+      ],
+      "period_ids": [
+        "period-6"
+      ]
+    },
+    {
+      "id": "entry-26",
+      "kind": "class",
+      "subject": "Library",
+      "weekday_ids": [
+        "day-5"
+      ],
+      "period_ids": [
+        "period-7"
+      ]
+    },
+    {
+      "id": "entry-27",
+      "kind": "class",
+      "subject": "ENG [AK]",
+      "weekday_ids": [
+        "day-6"
+      ],
+      "period_ids": [
+        "period-1"
+      ]
+    },
+    {
+      "id": "entry-28",
+      "kind": "class",
+      "subject": "BEE [AKS]",
+      "weekday_ids": [
+        "day-6"
+      ],
+      "period_ids": [
+        "period-2"
+      ]
+    },
+    {
+      "id": "entry-29",
+      "kind": "class",
+      "subject": "BEE [AKS]",
+      "weekday_ids": [
+        "day-6"
+      ],
+      "period_ids": [
+        "period-3"
+      ]
+    },
+    {
+      "id": "entry-30",
+      "kind": "class",
+      "subject": "ENG Lab(314) [SK]",
+      "weekday_ids": [
+        "day-6"
+      ],
+      "period_ids": [
+        "period-5",
+        "period-6"
+      ]
+    },
+    {
+      "id": "entry-31",
+      "kind": "class",
+      "subject": "TG Interaction",
+      "weekday_ids": [
+        "day-6"
+      ],
+      "period_ids": [
+        "period-7"
+      ]
+    }
+  ]
+}

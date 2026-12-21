@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { useAcademic } from "../hooks/useAcademic";
+import { useCurrentTime } from "../hooks/useCurrentTime";
+import { deliverySlots, forecastSamples } from "../data/prototype";
 import {
   ArrowUpRight,
   BadgePercent,
@@ -185,10 +188,10 @@ function formatEventDate(date: Date) {
   }).format(date);
 }
 
-function formatRelativeTime(date: Date) {
+function formatRelativeTime(date: Date, now: Date) {
   const hoursAgo = Math.max(
     0,
-    Math.floor((Date.now() - date.getTime()) / (60 * 60 * 1000)),
+    Math.floor((now.getTime() - date.getTime()) / (60 * 60 * 1000)),
   );
   const value = hoursAgo < 24 ? hoursAgo : Math.floor(hoursAgo / 24);
   const unit = hoursAgo < 24 ? "hour" : "day";
@@ -246,6 +249,10 @@ const priorityStyles: Record<Priority, string> = {
 };
 
 function SyncPulse() {
+  const now = useCurrentTime();
+  const { timetable } = useAcademic();
+  const [selectedSlot, setSelectedSlot] = useState("");
+  const [confirmedSlot, setConfirmedSlot] = useState("");
   const [sampleData] = useState(createSampleData);
   const [activeFilter, setActiveFilter] = useState<FeedFilter>("All");
   const [savedEvents, setSavedEvents] = useState<Set<string>>(() => new Set());
@@ -264,7 +271,9 @@ function SyncPulse() {
     weekday: "long",
     day: "numeric",
     month: "long",
-  }).format(new Date());
+  }).format(now);
+  const weekday = new Intl.DateTimeFormat("en-US", { weekday: "long" }).format(now);
+  const todayClasses = (timetable?.entries ?? []).filter((entry) => entry.day === weekday).slice().sort((a, b) => a.startTime.localeCompare(b.startTime));
 
   function toggleSavedEvent(eventId: string) {
     setSavedEvents((current) => {
@@ -299,6 +308,11 @@ function SyncPulse() {
           {unreadCount} unread announcement{unreadCount === 1 ? "" : "s"}
         </div>
       </header>
+
+      <section aria-label="Forecast and delivery" className="grid gap-5 xl:grid-cols-2">
+        <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"><p className="text-sm font-medium text-orange-600">Sample forecast · not live</p><h2 className="mt-1 text-xl font-bold text-slate-900">SyncPredict</h2><p className="mt-1 text-sm text-slate-500">Illustrative campus demand and ordering windows.</p><div className="mt-4 space-y-3">{forecastSamples.map((item) => <div key={item.period} className="rounded-xl bg-slate-50 p-3"><div className="flex flex-wrap justify-between gap-2 text-sm font-semibold text-slate-800"><span>{item.period}</span><span className="text-orange-700">{item.demand}</span></div><p className="mt-1 text-xs text-slate-500">{item.recommendation}</p></div>)}</div></article>
+        <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"><p className="text-sm font-medium text-sky-700">Sample availability · not a reservation</p><h2 className="mt-1 text-xl font-bold text-slate-900">Delivery slots</h2><p className="mt-1 text-sm text-slate-500">Choose a demo slot. Your timetable is shown for reference only.</p><div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Sample delivery slots">{deliverySlots.map((slot) => <button key={slot.id} type="button" disabled={!slot.available} aria-pressed={selectedSlot === slot.id} onClick={() => { setSelectedSlot(slot.id); setConfirmedSlot(""); }} className={`rounded-xl border px-3 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${selectedSlot === slot.id ? "border-orange-400 bg-orange-50 text-orange-700" : "border-slate-200 text-slate-600"}`}>{slot.label}{!slot.available && " · Full"}</button>)}</div><button type="button" disabled={!selectedSlot} onClick={() => setConfirmedSlot(selectedSlot)} className="mt-4 rounded-xl bg-orange-500 px-4 py-2 text-sm font-semibold text-white disabled:bg-slate-200 disabled:text-slate-500">Select demo slot</button>{confirmedSlot && <p role="status" className="mt-2 text-sm text-emerald-700">Selected {deliverySlots.find((slot) => slot.id === confirmedSlot)?.label} for this session. No delivery was booked.</p>}<div className="mt-4 border-t border-slate-100 pt-4"><p className="text-sm font-semibold text-slate-700">Confirmed classes today</p>{!timetable ? <p className="mt-1 text-xs text-slate-500">Confirm a timetable in SyncScan to see it here.</p> : todayClasses.length === 0 ? <p className="mt-1 text-xs text-slate-500">No confirmed classes for {weekday}.</p> : <ul className="mt-2 space-y-1 text-xs text-slate-600">{todayClasses.map((entry) => <li key={entry.id}>{entry.startTime}–{entry.endTime} · {entry.subject}</li>)}</ul>}</div></article>
+      </section>
 
       <section
         aria-label="Campus updates overview"
@@ -599,7 +613,7 @@ function SyncPulse() {
                         </p>
                         <p className="mt-3 flex items-center gap-1.5 text-xs text-slate-400">
                           <Clock3 size={14} aria-hidden="true" />
-                          {formatRelativeTime(announcement.createdAt)}
+                          {formatRelativeTime(announcement.createdAt, now)}
                         </p>
                       </div>
                     </div>
